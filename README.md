@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/assets/zeroplayer-launcher.png" width="132" height="132" alt="ZeroPlayer 启动图标：深紫底，白色丝带 0 中留出向右的播放符号">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/zeroplayer-launcher-dark.png">
+    <img src="docs/assets/zeroplayer-launcher.png" width="132" height="132" alt="ZeroPlayer 启动图标：分光棱镜，三瓣旋转折光围出中央零点暗腔，浅色为冷月薰衣草瓷底、夜间为黑曜暗底">
+  </picture>
 </p>
 
 <h1 align="center">ZeroPlayer</h1>

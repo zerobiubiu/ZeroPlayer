@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 tools/render-launcher-icon.cjs 导出：ZeroPlayer — 分光棱镜（浅色冷月薰衣草瓷底）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M 0 0 H 108 V 108 H 0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="12" android:startY="10"
+                android:endX="96" android:endY="98">
+                <item android:offset="0" android:color="#F7F5FD" />
+                <item android:offset="0.52" android:color="#EBE5F8" />
+                <item android:offset="1" android:color="#DCD3F0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

@@ -73,6 +73,7 @@
 | [0039](changes/0039-official-release-verification.md) | 正式发行门禁：缺少签名配置即停止，核对唯一证书、实际包名与版本、ARM64 和可调试属性 |
 | [0040](changes/0040-session-command-release.md) | 媒体会话关闭：未执行的命令先清理倍速票据再通知取消，区分正常切源与关闭丢弃 |
 | [0041](changes/0041-draft-native-relink.md) | 正式发行改为草稿与终审两步；提供原生对应源码、静态库、JNI 对象及可重链接材料 |
+| [0042](changes/0042-cinema-prism-launcher-icon.md) | 启动图标更换为「分光棱镜」原生矢量，支持浅色冷月瓷底与夜间黑曜暗底及单色主题层 |
 
 ### troubleshooting/（长期可复现的问题）
 
