@@ -1,6 +1,7 @@
 package com.privateplayer.core.playback.mpv
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.Surface
 import com.privateplayer.core.playback.EngineMediaInfo
 import com.privateplayer.core.playback.MediaTrack
@@ -16,11 +17,14 @@ import com.privateplayer.domain.model.SubtitlePreferences
 import com.privateplayer.domain.model.VideoAspect
 import dev.jdtech.mpv.MPVLib
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,26 +78,38 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
     private var requestedSubtitleDelayMs = 0L
     private var requestedSubtitleStyle = SubtitlePreferences()
     private lateinit var subtitleStyle: MpvSubtitleStyle
+    private var scaletempoActive = false
+    private var scaletempoUnloadJob: Job? = null
+
+    // 增量缓存由 JNI 回调直接推送的属性值，避免高频回调触发全量同步 getProperty* 风暴。
+    private var observedSpeed = 1.0f
+    private var observedVolume = 1.0f
+    private var observedPositionMs = 0L
+    private var observedDurationMs = 0L
+    private var observedBufferedMs = 0L
+    private var observedPaused: Boolean? = null
+    private var observedEof = false
+    private var lastProgressEmitAt = 0L
 
     private val observer = object : MPVLib.EventObserver {
         override fun eventProperty(property: String) {
-            nativeMessages.trySend(NativeMessage.Property(property, generation))
+            nativeMessages.trySend(NativeMessage.Property(property, null, generation))
         }
 
         override fun eventProperty(property: String, value: Long) {
-            nativeMessages.trySend(NativeMessage.Property(property, generation))
+            nativeMessages.trySend(NativeMessage.Property(property, value, generation))
         }
 
         override fun eventProperty(property: String, value: Double) {
-            nativeMessages.trySend(NativeMessage.Property(property, generation))
+            nativeMessages.trySend(NativeMessage.Property(property, value, generation))
         }
 
         override fun eventProperty(property: String, value: Boolean) {
-            nativeMessages.trySend(NativeMessage.Property(property, generation))
+            nativeMessages.trySend(NativeMessage.Property(property, value, generation))
         }
 
         override fun eventProperty(property: String, value: String) {
-            nativeMessages.trySend(NativeMessage.Property(property, generation))
+            nativeMessages.trySend(NativeMessage.Property(property, value, generation))
         }
 
         override fun event(eventId: Int) {
@@ -107,16 +123,53 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
 
     init {
         scope.launch {
-            for (message in nativeMessages) {
+            for (first in nativeMessages) {
                 synchronized(lock) {
                     val current = player
-                    if (!released && current != null && message.generation == generation) {
-                        try {
-                            handleNativeMessage(current, message)
-                        } catch (error: Exception) {
-                            failLocked("处理 libmpv 事件失败：${error.detail()}")
-                        } catch (error: LinkageError) {
-                            failLocked("处理 libmpv 事件失败：${error.detail()}")
+                    if (!released && current != null) {
+                        var snapshotDirty = false
+                        var urgentEmit = false
+                        var tracksDirty = false
+                        var next: NativeMessage? = first
+                        var drained = 0
+                        while (next != null) {
+                            if (next.generation == generation) {
+                                try {
+                                    when (handleNativeMessage(current, next)) {
+                                        MessageImpact.NONE -> Unit
+                                        MessageImpact.PROGRESS -> snapshotDirty = true
+                                        MessageImpact.URGENT -> {
+                                            snapshotDirty = true
+                                            urgentEmit = true
+                                        }
+                                        MessageImpact.TRACKS -> tracksDirty = true
+                                    }
+                                } catch (error: Exception) {
+                                    failLocked("处理 libmpv 事件失败：${error.detail()}")
+                                    snapshotDirty = false
+                                    urgentEmit = false
+                                    tracksDirty = false
+                                    break
+                                } catch (error: LinkageError) {
+                                    failLocked("处理 libmpv 事件失败：${error.detail()}")
+                                    snapshotDirty = false
+                                    urgentEmit = false
+                                    tracksDirty = false
+                                    break
+                                }
+                            }
+                            if (++drained >= MAX_DRAIN_BATCH) break
+                            next = nativeMessages.tryReceive().getOrNull()
+                        }
+                        if (!released && player === current) {
+                            try {
+                                if (tracksDirty && fileLoaded) refreshTracksLocked(current)
+                                if (snapshotDirty) emitObservedSnapshotLocked(force = urgentEmit)
+                            } catch (error: Exception) {
+                                failLocked("处理 libmpv 事件失败：${error.detail()}")
+                            } catch (error: LinkageError) {
+                                failLocked("处理 libmpv 事件失败：${error.detail()}")
+                            }
                         }
                     }
                 }
@@ -250,9 +303,15 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
     override suspend fun load(source: PlaybackSource, startPositionMs: Long, autoPlay: Boolean) {
         try {
             val local = LocalSource(
-                path = privateFile(source.absolutePath, File(appContext.filesDir, "media"), "媒体"),
+                path = privateFile(source.absolutePath, "媒体", File(appContext.filesDir, "media")),
                 subtitles = source.subtitleFiles.map {
-                    privateFile(it, File(appContext.filesDir, "subtitles"), "字幕", File(appContext.filesDir, "media"))
+                    privateFile(
+                        it,
+                        "字幕",
+                        File(appContext.filesDir, "subtitles"),
+                        File(appContext.filesDir, "media"),
+                        File(appContext.cacheDir, SUBTITLE_UTF8_CACHE_DIR),
+                    )
                 },
                 startPositionMs = startPositionMs.coerceAtLeast(0L),
             )
@@ -265,6 +324,12 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                 fileLoaded = false
                 playbackRestarted = false
                 desiredPaused = !autoPlay
+                observedPositionMs = 0L
+                observedDurationMs = 0L
+                observedBufferedMs = 0L
+                observedPaused = true
+                observedEof = false
+                lastProgressEmitAt = 0L
                 _audioTracks.value = emptyList()
                 _subtitleTracks.value = emptyList()
                 _snapshot.value = _snapshot.value.copy(
@@ -337,7 +402,10 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
             desiredPaused = true
             val instance = player ?: return
             if (source != null) {
-                _snapshot.value = _snapshot.value.copy(playWhenReady = false)
+                _snapshot.value = _snapshot.value.copy(
+                    playWhenReady = false,
+                    positionMs = if (fileLoaded) observedPositionMs else _snapshot.value.positionMs,
+                )
                 nativeActionLocked("暂停") { instance.setPropertyBoolean("pause", true) }
             }
         }
@@ -352,6 +420,12 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
             fileLoaded = false
             playbackRestarted = false
             desiredPaused = true
+            observedPositionMs = 0L
+            observedDurationMs = 0L
+            observedBufferedMs = 0L
+            observedPaused = true
+            observedEof = false
+            lastProgressEmitAt = 0L
             _audioTracks.value = emptyList()
             _subtitleTracks.value = emptyList()
             _snapshot.value = _snapshot.value.copy(
@@ -367,7 +441,9 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         }
     }
 
-    override fun seekTo(positionMs: Long) {
+    override fun seekTo(positionMs: Long) = seekTo(positionMs, exact = true)
+
+    override fun seekTo(positionMs: Long, exact: Boolean) {
         synchronized(lock) {
             if (released) return
             val instance = player ?: return
@@ -386,7 +462,8 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                         status = if (desiredPaused) PlaybackStatus.PAUSED else PlaybackStatus.LOADING,
                     )
                 }
-                instance.command(arrayOf("seek", (target / 1000.0).toString(), "absolute+exact"))
+                val mode = if (exact) "absolute+exact" else "absolute+keyframes"
+                instance.command(arrayOf("seek", (target / 1000.0).toString(), mode))
             }
         }
     }
@@ -396,7 +473,10 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
             if (released || !speed.isFinite()) return
             requestedSpeed = speed.coerceIn(PlaybackSpeedLimits.MIN, PlaybackSpeedLimits.MAX)
             player?.let { instance ->
-                nativeActionLocked("设置倍速") { instance.setPropertyDouble("speed", requestedSpeed.toDouble()) }
+                nativeActionLocked("设置倍速") {
+                    syncScaletempoFilterLocked(instance, requestedSpeed)
+                    instance.setPropertyDouble("speed", requestedSpeed.toDouble())
+                }
             }
         }
     }
@@ -414,6 +494,24 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
     override fun selectAudioTrack(trackId: String?) = selectTrack(TrackKind.AUDIO, trackId)
 
     override fun selectSubtitleTrack(trackId: String?) = selectTrack(TrackKind.SUBTITLE, trackId)
+
+    override fun addExternalSubtitle(absolutePath: String, select: Boolean) {
+        val validPath = privateFile(
+            absolutePath,
+            "字幕",
+            File(appContext.filesDir, "subtitles"),
+            File(appContext.filesDir, "media"),
+            File(appContext.cacheDir, SUBTITLE_UTF8_CACHE_DIR),
+        )
+        synchronized(lock) {
+            if (released || !fileLoaded) return
+            val instance = player ?: return
+            nativeActionLocked("装载外挂字幕") {
+                instance.command(arrayOf("sub-add", validPath, if (select) "select" else "auto"))
+                refreshTracksLocked(instance)
+            }
+        }
+    }
 
     override fun setSubtitleDelay(delayMs: Long) {
         synchronized(lock) {
@@ -524,8 +622,9 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
             "hwdec" to "mediacodec,mediacodec-copy",
             "hwdec-codecs" to "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1",
             "ao" to "audiotrack,opensles",
-            // 常驻变速滤镜，避免每次从 1× 切换时反复重建音频链路。
-            "af" to "scaletempo2",
+            // 移动端私有本地文件不需要 200MiB 桌面默认缓存，收敛到 32+16MiB 降低后台 LMK 风险。
+            "demuxer-max-bytes" to "32MiB",
+            "demuxer-max-back-bytes" to "16MiB",
             "access-references" to "no",
             "autoload-files" to "no",
             // 字幕保持在视频画面内，不占用屏幕上下黑边。
@@ -577,27 +676,137 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         surfaceAttached = false
     }
 
-    private fun handleNativeMessage(instance: MPVLib, message: NativeMessage) {
-        when (message) {
-            is NativeMessage.EndFile -> onEndFileLocked(instance, message)
-            is NativeMessage.Event -> when (message.id) {
-                MPVLib.MpvEvent.MPV_EVENT_START_FILE -> if (source != null) fileStarted = true
-                MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> onFileLoadedLocked(instance)
-                MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> if (fileLoaded) {
+    /** 非 1× 时立刻挂载 scaletempo2 保证连续调速无卡顿；回到 1× 稳定后延迟旁路以省常速重采样开销。 */
+    private fun syncScaletempoFilterLocked(instance: MPVLib, speed: Float) {
+        val needsFilter = abs(speed - 1.0f) > SPEED_UNITY_EPSILON
+        if (needsFilter) {
+            scaletempoUnloadJob?.cancel()
+            scaletempoUnloadJob = null
+            if (!scaletempoActive) {
+                instance.setPropertyString("af", "scaletempo2")
+                scaletempoActive = true
+            }
+        } else if (scaletempoActive && scaletempoUnloadJob == null) {
+            scaletempoUnloadJob = scope.launch {
+                delay(SCALETEMPO_UNLOAD_DELAY_MS)
+                synchronized(lock) {
+                    scaletempoUnloadJob = null
+                    val current = player
+                    if (!released && current != null && scaletempoActive && abs(requestedSpeed - 1.0f) <= SPEED_UNITY_EPSILON) {
+                        nativeActionLocked("卸载变速滤镜") {
+                            current.setPropertyString("af", "")
+                            scaletempoActive = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleNativeMessage(instance: MPVLib, message: NativeMessage): MessageImpact = when (message) {
+        is NativeMessage.EndFile -> {
+            onEndFileLocked(instance, message)
+            MessageImpact.NONE
+        }
+        is NativeMessage.Event -> when (message.id) {
+            MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
+                if (source != null) fileStarted = true
+                MessageImpact.NONE
+            }
+            MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                onFileLoadedLocked(instance)
+                MessageImpact.NONE
+            }
+            MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                if (fileLoaded) {
                     playbackRestarted = true
                     refreshSnapshotLocked(instance)
                 }
-                MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG,
-                MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG -> if (fileLoaded) refreshTracksLocked(instance)
-                MPVLib.MpvEvent.MPV_EVENT_SHUTDOWN -> failLocked("libmpv 已关闭")
-                MPVLib.MpvEvent.MPV_EVENT_QUEUE_OVERFLOW -> failLocked("libmpv 事件队列溢出")
+                MessageImpact.NONE
             }
-            is NativeMessage.Property -> when (message.name) {
-                "track-list", "aid", "sid" -> if (fileLoaded) refreshTracksLocked(instance)
-                "time-pos", "duration", "demuxer-cache-time", "pause", "eof-reached", "speed", "volume" -> {
-                    refreshSnapshotLocked(instance)
+            MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG,
+            MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG -> if (fileLoaded) MessageImpact.TRACKS else MessageImpact.NONE
+            MPVLib.MpvEvent.MPV_EVENT_SHUTDOWN -> {
+                failLocked("libmpv 已关闭")
+                MessageImpact.NONE
+            }
+            MPVLib.MpvEvent.MPV_EVENT_QUEUE_OVERFLOW -> {
+                failLocked("libmpv 事件队列溢出")
+                MessageImpact.NONE
+            }
+            else -> MessageImpact.NONE
+        }
+        is NativeMessage.Property -> when (message.name) {
+            "track-list", "aid", "sid" -> if (fileLoaded) MessageImpact.TRACKS else MessageImpact.NONE
+            "time-pos" -> {
+                val pos = (message.value as? Double).milliseconds()
+                if (pos != null && pos != observedPositionMs) {
+                    observedPositionMs = pos
+                    // 暂停状态下用户 seek 落帧需要立刻校准控制器与断点，不做进度节流。
+                    if (observedPaused == true || _snapshot.value.status == PlaybackStatus.PAUSED) {
+                        MessageImpact.URGENT
+                    } else {
+                        MessageImpact.PROGRESS
+                    }
+                } else {
+                    MessageImpact.NONE
                 }
             }
+            "demuxer-cache-time" -> {
+                val buffered = (message.value as? Double).milliseconds() ?: 0L
+                if (buffered != observedBufferedMs) {
+                    observedBufferedMs = buffered
+                    MessageImpact.PROGRESS
+                } else {
+                    MessageImpact.NONE
+                }
+            }
+            "duration" -> {
+                val duration = (message.value as? Double).milliseconds()
+                if (duration != null && duration != observedDurationMs) {
+                    observedDurationMs = duration
+                    MessageImpact.URGENT
+                } else {
+                    MessageImpact.NONE
+                }
+            }
+            "speed" -> {
+                val speed = (message.value as? Double)?.toFloat()?.takeIf { it.isFinite() }
+                if (speed != null && speed != observedSpeed) {
+                    observedSpeed = speed
+                    MessageImpact.URGENT
+                } else {
+                    MessageImpact.NONE
+                }
+            }
+            "volume" -> {
+                val volume = (message.value as? Double)?.toFloat()?.takeIf { it.isFinite() }?.div(100f)
+                if (volume != null && volume != observedVolume) {
+                    observedVolume = volume
+                    MessageImpact.URGENT
+                } else {
+                    MessageImpact.NONE
+                }
+            }
+            "pause" -> {
+                val paused = message.value as? Boolean
+                if (paused != null && paused != observedPaused) {
+                    observedPaused = paused
+                    MessageImpact.URGENT
+                } else {
+                    MessageImpact.NONE
+                }
+            }
+            "eof-reached" -> {
+                val eof = (message.value as? Boolean) == true
+                if (eof != observedEof) {
+                    observedEof = eof
+                    MessageImpact.URGENT
+                } else {
+                    MessageImpact.NONE
+                }
+            }
+            else -> MessageImpact.NONE
         }
     }
 
@@ -674,39 +883,58 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         refreshSnapshotLocked(instance)
     }
 
+    /** 仅在 FILE_LOADED / PLAYBACK_RESTART 等低频关键点做全量 JNI 校准。 */
     private fun refreshSnapshotLocked(instance: MPVLib) {
-        var current = _snapshot.value
-        val speed = instance.getPropertyDouble("speed")?.toFloat()?.takeIf { it.isFinite() }
-        val volume = instance.getPropertyDouble("volume")?.toFloat()?.takeIf { it.isFinite() }
-        if (speed != null || volume != null) {
-            current = current.copy(speed = speed ?: current.speed, volume = volume?.div(100f) ?: current.volume)
+        instance.getPropertyDouble("speed")?.toFloat()?.takeIf { it.isFinite() }?.let { observedSpeed = it }
+        instance.getPropertyDouble("volume")?.toFloat()?.takeIf { it.isFinite() }?.let { observedVolume = it / 100f }
+        if (fileLoaded) {
+            instance.getPropertyDouble("time-pos").milliseconds()?.let { observedPositionMs = it }
+            instance.getPropertyDouble("duration").milliseconds()?.let { observedDurationMs = it }
+            observedBufferedMs = instance.getPropertyDouble("demuxer-cache-time").milliseconds() ?: 0L
+            observedEof = instance.getPropertyBoolean("eof-reached") == true
+            observedPaused = instance.getPropertyBoolean("pause")
         }
+        emitObservedSnapshotLocked(force = true)
+    }
+
+    private fun emitObservedSnapshotLocked(force: Boolean) {
+        var current = _snapshot.value
+        val speedVolumeChanged = current.speed != observedSpeed || current.volume != observedVolume
         if (!fileLoaded || current.status == PlaybackStatus.ERROR) {
-            _snapshot.value = current
+            if (speedVolumeChanged) {
+                _snapshot.value = current.copy(speed = observedSpeed, volume = observedVolume)
+            }
             return
         }
-        val position = instance.getPropertyDouble("time-pos").milliseconds() ?: current.positionMs
-        val duration = instance.getPropertyDouble("duration").milliseconds() ?: current.durationMs
-        val buffered = instance.getPropertyDouble("demuxer-cache-time").milliseconds() ?: 0L
-        val eof = playbackRestarted && instance.getPropertyBoolean("eof-reached") == true
-        val paused = instance.getPropertyBoolean("pause")
+        val eof = playbackRestarted && observedEof
         val nextStatus = when {
             !playbackRestarted -> PlaybackStatus.LOADING
             eof -> PlaybackStatus.ENDED
-            paused == true -> PlaybackStatus.PAUSED
-            paused == false -> PlaybackStatus.PLAYING
+            observedPaused == true -> PlaybackStatus.PAUSED
+            observedPaused == false -> PlaybackStatus.PLAYING
             else -> PlaybackStatus.LOADING
         }
         if (eof) desiredPaused = true
+        val statusChanged = nextStatus != current.status || current.durationMs != observedDurationMs || speedVolumeChanged
+        if (!force && !statusChanged && nextStatus == PlaybackStatus.PLAYING) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastProgressEmitAt < PROGRESS_EMIT_INTERVAL_MS) return
+        }
         val endedNow = eof && current.status != PlaybackStatus.ENDED
         current = current.copy(
-            status = nextStatus, positionMs = position, durationMs = duration,
-            bufferedMs = buffered, playWhenReady = !desiredPaused,
+            status = nextStatus,
+            positionMs = observedPositionMs,
+            durationMs = observedDurationMs,
+            bufferedMs = observedBufferedMs,
+            speed = observedSpeed,
+            volume = observedVolume,
+            playWhenReady = !desiredPaused,
         )
         _snapshot.value = current
+        lastProgressEmitAt = SystemClock.elapsedRealtime()
         if (endedNow) {
             source = source?.copy(startPositionMs = 0L)
-            _events.tryEmit(PlaybackEvent.Ended(position))
+            _events.tryEmit(PlaybackEvent.Ended(observedPositionMs))
         }
     }
 
@@ -776,15 +1004,14 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         instance.setPropertyString("video-aspect-override", ratio)
     }
 
-    private fun privateFile(path: String, root: File, label: String, alternateRoot: File? = null): String {
+    private fun privateFile(path: String, label: String, vararg roots: File): String {
         val file = File(path)
         require(file.isAbsolute) { "$label 必须是应用私有目录中的绝对文件路径" }
         val canonical = file.canonicalFile
-        val rootPath = root.canonicalFile.path + File.separator
-        val alternatePath = alternateRoot?.canonicalFile?.path?.plus(File.separator)
-        require(canonical.path.startsWith(rootPath) || (alternatePath != null && canonical.path.startsWith(alternatePath))) {
-            "$label 不在应用私有目录中"
+        val allowed = roots.any { root ->
+            canonical.path.startsWith(root.canonicalFile.path + File.separator)
         }
+        require(allowed) { "$label 不在应用私有目录中" }
         require(canonical.isFile && canonical.canRead()) { "$label 文件不存在或不可读：${canonical.name}" }
         return canonical.path
     }
@@ -834,10 +1061,12 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         val startPositionMs: Long,
     )
 
+    private enum class MessageImpact { NONE, PROGRESS, URGENT, TRACKS }
+
     private sealed interface NativeMessage {
         val generation: Long
 
-        data class Property(val name: String, override val generation: Long) : NativeMessage
+        data class Property(val name: String, val value: Any?, override val generation: Long) : NativeMessage
         data class Event(val id: Int, override val generation: Long) : NativeMessage
         data class EndFile(
             val reason: Int,
@@ -853,5 +1082,10 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         const val END_FILE_QUIT = 3
         const val END_FILE_ERROR = 4
         const val END_FILE_REDIRECT = 5
+        const val PROGRESS_EMIT_INTERVAL_MS = 200L
+        const val MAX_DRAIN_BATCH = 64
+        const val SPEED_UNITY_EPSILON = 0.005f
+        const val SCALETEMPO_UNLOAD_DELAY_MS = 2_500L
+        const val SUBTITLE_UTF8_CACHE_DIR = "subtitles-utf8"
     }
 }

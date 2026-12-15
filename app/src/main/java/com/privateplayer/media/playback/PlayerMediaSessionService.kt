@@ -48,14 +48,19 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 单一 libmpv 的系统媒体会话；通知内容与媒体按钮由 Media3 原生提供者生成。 */
 @AndroidEntryPoint
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalCoroutinesApi::class)
 class PlayerMediaSessionService : MediaSessionService() {
     @Inject lateinit var coordinator: PlaybackCoordinator
 
@@ -146,19 +151,29 @@ class PlayerMediaSessionService : MediaSessionService() {
             acquired = true
             playbackEngine = lease.engine
             serviceScope.launch {
-                lease.engine.snapshot.collect { snapshot ->
-                    val needsCpu = requiresPlaybackWakeLock(snapshot)
-                    try {
-                        val now = SystemClock.elapsedRealtime()
-                        if (needsCpu && (!wakeLock.isHeld || now - lastWakeLockRenewedAt >= 5 * 60_000L)) {
-                            wakeLock.acquire(10 * 60_000L)
-                            lastWakeLockRenewedAt = now
+                lease.engine.snapshot
+                    .map(::requiresPlaybackWakeLock)
+                    .distinctUntilChanged()
+                    .collectLatest { needsCpu ->
+                        try {
+                            if (!needsCpu) {
+                                if (wakeLock.isHeld) wakeLock.release()
+                            } else {
+                                while (true) {
+                                    wakeLock.acquire(10 * 60_000L)
+                                    lastWakeLockRenewedAt = SystemClock.elapsedRealtime()
+                                    delay(5 * 60_000L)
+                                }
+                            }
+                        } catch (error: RuntimeException) {
+                            coordinator.reportError(
+                                getString(
+                                    R.string.app_service_wakelock_failed,
+                                    error.message ?: getString(R.string.app_service_power_lock_unavailable),
+                                ),
+                            )
                         }
-                        if (!needsCpu && wakeLock.isHeld) wakeLock.release()
-                    } catch (error: RuntimeException) {
-                        coordinator.reportError(getString(R.string.app_service_wakelock_failed, error.message ?: getString(R.string.app_service_power_lock_unavailable)))
                     }
-                }
             }
             val bridge = MpvMedia3Player(
                 engine = lease.engine,
@@ -169,6 +184,10 @@ class PlayerMediaSessionService : MediaSessionService() {
                 registerSpeedRequest = lease.registerSpeedRequest,
                 applySpeedRequest = lease.applySpeedRequest,
                 discardSpeedRequest = lease.discardSpeedRequest,
+                onSeekBack = lease.seekBack,
+                onSeekForward = lease.seekForward,
+                onPlayNext = lease.playNext,
+                onPlayPrevious = lease.playPrevious,
             )
             player = bridge
             val session = MediaSession.Builder(this, bridge)
@@ -273,7 +292,7 @@ class PlayerMediaSessionService : MediaSessionService() {
             NotificationChannel(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID, getString(R.string.app_media_channel_name), NotificationManager.IMPORTANCE_LOW),
         )
         return Notification.Builder(this, DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_playback)
             .setContentTitle(getString(R.string.app_name))
             .setContentIntent(sessionActivity)
             .setCategory(Notification.CATEGORY_TRANSPORT)
@@ -394,6 +413,12 @@ private object SessionPlayerCommands {
             Player.COMMAND_SET_SPEED_AND_PITCH,
             Player.COMMAND_SET_VOLUME,
             Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_BACK,
+            Player.COMMAND_SEEK_FORWARD,
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
         )
         .build()
 }

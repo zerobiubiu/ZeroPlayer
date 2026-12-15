@@ -48,16 +48,31 @@
 
     <!-- 更多面板 -->
     <string name="player_lock_screen">锁定屏幕</string>
+    <string name="player_sleep_timer">睡眠定时</string>
+    <string name="player_sleep_off">关闭</string>
+    <string name="player_sleep_end_of_episode">播完本集</string>
+    <string name="player_sleep_15m">15 分钟</string>
+    <string name="player_sleep_30m">30 分钟</string>
+    <string name="player_sleep_60m">60 分钟</string>
+    <string name="player_sleep_remaining">剩余 %1$s</string>
+    <string name="player_sleep_paused_hint">定时已到，已暂停播放</string>
 
     <!-- 字幕面板 -->
     <string name="player_subtitle_off">关闭字幕</string>
-    <string name="player_subtitle_none_hint">无字幕轨，可在详情页导入外挂字幕。</string>
+    <string name="player_subtitle_none_hint">无字幕轨，可点击上方“导入字幕”直接添加外挂字幕。</string>
+    <string name="player_subtitle_import">导入字幕</string>
+    <string name="player_subtitle_import_success">已加载外挂字幕：%1$s</string>
+    <string name="player_subtitle_import_failed">导入字幕失败：%1$s</string>
+    <string name="player_subtitle_picker_unavailable">未找到可用的文件选择器</string>
     <string name="player_subtitle_delay">字幕延迟</string>
+    <string name="player_subtitle_delay_live">同步微调</string>
     <string name="player_subtitle_delay_value">%1$d ms</string>
+    <string name="player_subtitle_delay_value_signed">%1$s%2$d ms</string>
     <string name="player_subtitle_delay_minus">-%1$d ms</string>
     <string name="player_subtitle_delay_plus">+%1$d ms</string>
     <string name="player_subtitle_delay_reset">重置</string>
-    <string name="player_edit_subtitle_appearance">调整字幕外观</string>
+    <string name="player_edit_subtitle_appearance">外观</string>
+    <string name="player_subtitle_reset_appearance">恢复默认</string>
     <string name="player_appearance_done">完成</string>
     <string name="player_error_subtitle_settings_save">无法保存字幕设置：%1$s</string>
 

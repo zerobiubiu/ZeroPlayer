@@ -27,6 +27,14 @@
     <string name="option_subtitle_style_italic">斜体</string>
     <string name="option_subtitle_style_bold_italic">粗斜体</string>
 
+    <string name="option_home_sort_name_asc">名称（A → Z）</string>
+    <string name="option_home_sort_name_desc">名称（Z → A）</string>
+    <string name="option_home_sort_modified_desc">修改时间（最新优先）</string>
+    <string name="option_home_sort_modified_asc">修改时间（最早优先）</string>
+    <string name="option_home_sort_size_desc">文件大小（从大到小）</string>
+    <string name="option_home_sort_size_asc">文件大小（从小到大）</string>
+    <string name="option_home_sort_progress_desc">播放进度（优先已看）</string>
+
     <string name="import_error_space">存储空间不足，请清理空间后重试。</string>
     <string name="import_error_source">来源不可读，请重新选择文件后重试。</string>
     <string name="import_error_io">文件读写失败，请重试。</string>

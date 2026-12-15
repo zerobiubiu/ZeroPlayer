@@ -5,6 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -20,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.privateplayer.core.design.R
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.domain.model.SubtitleBackground
@@ -30,7 +36,7 @@ import com.privateplayer.domain.model.SubtitleTextColor
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** 设置与播放器使用同一组外观操作；每次只更改用户编辑的一个属性。 */
+/** 设置与播放器使用同一组外观操作；每次只更改用户编辑的一个属性，并可选支持拖动实时预览。 */
 class SubtitleAppearanceActions(
     val fontScale: (Float) -> Unit,
     val font: (SubtitleFont) -> Unit,
@@ -39,6 +45,7 @@ class SubtitleAppearanceActions(
     val background: (SubtitleBackground) -> Unit,
     val verticalOffset: (Int) -> Unit,
     val overrideAss: (Boolean) -> Unit,
+    val preview: ((SubtitlePreferences) -> Unit)? = null,
 )
 
 @Composable
@@ -46,8 +53,18 @@ fun SubtitleAppearanceControls(
     prefs: SubtitlePreferences,
     actions: SubtitleAppearanceActions,
     fontSizeRow: @Composable () -> Unit = {
-        SubtitlePercentRow(stringResource(R.string.design_subtitle_size), (prefs.fontSizeScale * 100).roundToInt(),
-            60..200, 100, { stringResource(R.string.design_subtitle_percent, it) }, { actions.fontScale(it / 100f) })
+        SubtitlePercentRow(
+            title = stringResource(R.string.design_subtitle_size),
+            value = (prefs.fontSizeScale * 100).roundToInt(),
+            range = 60..200,
+            default = 100,
+            step = 5,
+            label = { stringResource(R.string.design_subtitle_percent, it) },
+            onPreview = actions.preview?.let { preview ->
+                { percent -> preview(prefs.copy(fontSizeScale = percent / 100f)) }
+            },
+            onCommit = { actions.fontScale(it / 100f) },
+        )
     },
 ) {
     Column {
@@ -56,36 +73,112 @@ fun SubtitleAppearanceControls(
         SettingsDropdownRow(stringResource(R.string.design_subtitle_font_style), prefs.fontStyle, SubtitleFontStyle.entries, SubtitleFontStyle::labelRes, actions.fontStyle)
         SettingsDropdownRow(stringResource(R.string.design_subtitle_text_color), prefs.textColor, SubtitleTextColor.entries, SubtitleTextColor::labelRes, actions.textColor)
         SettingsDropdownRow(stringResource(R.string.design_subtitle_background), prefs.background, SubtitleBackground.entries, SubtitleBackground::labelRes, actions.background)
-        SubtitlePercentRow(stringResource(R.string.design_subtitle_position), prefs.verticalOffsetPercent, -10..30, 0,
-            label = { percent -> when {
-                percent > 0 -> stringResource(R.string.design_subtitle_position_up, percent)
-                percent < 0 -> stringResource(R.string.design_subtitle_position_down, abs(percent))
-                else -> stringResource(R.string.design_subtitle_position_default)
-            } }, onCommit = actions.verticalOffset)
-        SwitchRow(stringResource(R.string.design_subtitle_override_ass), stringResource(R.string.design_subtitle_format_note),
-            prefs.overrideAss, actions.overrideAss)
+        SubtitlePercentRow(
+            title = stringResource(R.string.design_subtitle_position),
+            value = prefs.verticalOffsetPercent,
+            range = -10..30,
+            default = 0,
+            step = 1,
+            label = { percent ->
+                when {
+                    percent > 0 -> stringResource(R.string.design_subtitle_position_up, percent)
+                    percent < 0 -> stringResource(R.string.design_subtitle_position_down, abs(percent))
+                    else -> stringResource(R.string.design_subtitle_position_default)
+                }
+            },
+            onPreview = actions.preview?.let { preview ->
+                { offset -> preview(prefs.copy(verticalOffsetPercent = offset)) }
+            },
+            onCommit = actions.verticalOffset,
+        )
+        SwitchRow(
+            stringResource(R.string.design_subtitle_override_ass),
+            stringResource(R.string.design_subtitle_format_note),
+            prefs.overrideAss,
+            actions.overrideAss,
+        )
     }
 }
 
-/** 拖动时实时显示候选值，松手即应用；重置键恢复基线，不重置别的属性。 */
+/** 拖动时实时显示并可选即时预览到引擎，松手落盘；两侧步进按钮支持逐档精细微调；重置键恢复基线。 */
 @Composable
 private fun SubtitlePercentRow(
-    title: String, value: Int, range: IntRange, default: Int,
-    label: @Composable (Int) -> String, onCommit: (Int) -> Unit,
+    title: String,
+    value: Int,
+    range: IntRange,
+    default: Int,
+    step: Int = 1,
+    label: @Composable (Int) -> String,
+    onPreview: ((Int) -> Unit)? = null,
+    onCommit: (Int) -> Unit,
 ) {
     var dragging by remember { mutableStateOf(false) }
     var draft by remember { mutableFloatStateOf(value.toFloat()) }
     val shown = if (dragging) draft.roundToInt() else value
+    val shownLabel = label(shown)
     Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(label(shown), style = MaterialTheme.typography.labelLarge)
-            TextButton(onClick = { onCommit(default) }, enabled = shown != default) { Text(stringResource(R.string.design_subtitle_reset)) }
+            Text(shownLabel, style = MaterialTheme.typography.labelLarge)
+            TextButton(onClick = { onCommit(default) }, enabled = shown != default) {
+                Text(stringResource(R.string.design_subtitle_reset))
+            }
         }
-        Slider(value = if (dragging) draft else value.toFloat(), valueRange = range.first.toFloat()..range.last.toFloat(),
-            onValueChange = { draft = it; dragging = true },
-            onValueChangeFinished = { dragging = false; if (draft.roundToInt() != value) onCommit(draft.roundToInt()) },
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
-        )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
+            IconButton(
+                onClick = {
+                    val next = (shown - step).coerceIn(range)
+                    if (next != shown) onCommit(next)
+                },
+                enabled = shown > range.first,
+            ) {
+                Icon(
+                    Icons.Outlined.Remove,
+                    contentDescription = stringResource(R.string.design_subtitle_decrease, title),
+                )
+            }
+            Slider(
+                value = if (dragging) draft else value.toFloat(),
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                onValueChange = { next ->
+                    val prevInt = if (dragging) draft.roundToInt() else value
+                    draft = next
+                    dragging = true
+                    val nextInt = next.roundToInt()
+                    if (nextInt != prevInt) onPreview?.invoke(nextInt)
+                },
+                onValueChangeFinished = {
+                    dragging = false
+                    val committed = draft.roundToInt().coerceIn(range)
+                    if (committed != value) onCommit(committed)
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics {
+                        contentDescription = title
+                        stateDescription = shownLabel
+                    },
+            )
+            IconButton(
+                onClick = {
+                    val next = (shown + step).coerceIn(range)
+                    if (next != shown) onCommit(next)
+                },
+                enabled = shown < range.last,
+            ) {
+                Icon(
+                    Icons.Outlined.Add,
+                    contentDescription = stringResource(R.string.design_subtitle_increase, title),
+                )
+            }
+        }
     }
 }

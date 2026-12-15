@@ -10,6 +10,7 @@ import com.privateplayer.domain.model.OperationOutcome
 import com.privateplayer.domain.model.PlaybackRecord
 import com.privateplayer.domain.model.Playlist
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /** 媒体读取与变更。所有变更同时保证磁盘文件与数据库记录一致。 */
 interface MediaRepository {
@@ -98,7 +99,7 @@ interface SettingsRepository {
 
     suspend fun setThemeMode(mode: com.privateplayer.domain.model.ThemeMode)
 
-    suspend fun setGridDensity(density: com.privateplayer.domain.model.GridDensity)
+    suspend fun setHomeSortOption(option: com.privateplayer.domain.model.HomeSortOption) {}
 
     suspend fun setAutoPlayNext(enabled: Boolean)
 
@@ -111,6 +112,8 @@ interface SettingsRepository {
     suspend fun setSeekStepSeconds(seconds: Int)
 
     suspend fun setLongPressSpeed(speed: Float)
+
+    suspend fun setFastSeekEnabled(enabled: Boolean) {}
 
     suspend fun setSubtitleFontScale(scale: Float)
 
@@ -127,6 +130,8 @@ interface SettingsRepository {
     suspend fun setSubtitleTextColor(color: com.privateplayer.domain.model.SubtitleTextColor)
 
     suspend fun setSubtitleDelayStep(stepMs: Int)
+
+    suspend fun resetSubtitleAppearance() {}
 
     suspend fun setBrightnessGesture(enabled: Boolean)
 
@@ -177,8 +182,16 @@ interface ImportRepository {
 }
 
 /** 存储占用统计与清理。 */
+/** 清理进程内图片内存缓存（由应用层接 Coil，避免设置与数据层反向依赖图片框架）。 */
+fun interface ImageMemoryCacheCleaner {
+    fun clear()
+}
+
 interface StorageRepository {
     fun observeUsage(): Flow<com.privateplayer.domain.model.StorageUsage>
+
+    /** 仅观测剩余可用空间（O(1)），避免触发全树递归扫描。 */
+    fun observeFreeBytes(): Flow<Long> = observeUsage().map { it.freeBytes }
 
     suspend fun clearThumbnailCache(): OperationOutcome
 
@@ -195,6 +208,15 @@ interface MediaFileLocator {
     fun thumbnailFile(thumbnailPath: String?): java.io.File?
 
     fun subtitlesFor(mediaId: Long): List<com.privateplayer.domain.model.SubtitleFile>
+
+    /** 将非 UTF-8 文本字幕规范化为可播放路径；原文件已是 UTF-8 时原样返回。 */
+    fun prepareSubtitleForPlayback(absolutePath: String): String = absolutePath
+}
+
+/** 外挂字幕导入结果（附带保存后的定位信息，供播放中立即加载）。 */
+sealed interface SubtitleImportResult {
+    data class Imported(val file: com.privateplayer.domain.model.SubtitleFile) : SubtitleImportResult
+    data class Failure(val message: String) : SubtitleImportResult
 }
 
 /**
@@ -205,6 +227,17 @@ interface SubtitleStore {
     fun list(mediaId: Long): List<com.privateplayer.domain.model.SubtitleFile>
 
     suspend fun import(mediaId: Long, uri: String): OperationOutcome
+
+    suspend fun importAndLocate(mediaId: Long, uri: String): SubtitleImportResult {
+        return when (val outcome = import(mediaId, uri)) {
+            OperationOutcome.Success -> {
+                val latest = list(mediaId).lastOrNull()
+                if (latest != null) SubtitleImportResult.Imported(latest)
+                else SubtitleImportResult.Failure("字幕已导入但未能定位文件")
+            }
+            is OperationOutcome.Failure -> SubtitleImportResult.Failure(outcome.message)
+        }
+    }
 
     suspend fun delete(absolutePath: String): OperationOutcome
 }

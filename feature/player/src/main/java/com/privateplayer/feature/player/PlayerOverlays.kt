@@ -33,7 +33,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -67,17 +67,39 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatDuration
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.feature.player.R
 import com.privateplayer.core.playback.PlaybackSnapshot
 import com.privateplayer.core.playback.PlaybackStatus
 import kotlin.math.abs
+import kotlin.math.roundToLong
+import kotlinx.coroutines.flow.StateFlow
 
 /** 播放器覆盖层色板与尺寸统一来自 [PlayerTokens]（F-34），保持深色媒体语境。 */
 private val PlayerText = PlayerTokens.Text
 private val PlayerTextSecondary = PlayerTokens.TextSecondary
 private val PlayerAccent = PlayerTokens.Accent
+private val TopBarGradient = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent))
+private val BottomBarGradient = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
+
+/**
+ * 计算按当前播放倍速换算后的实际剩余观看时间（毫秒）。
+ * 例如剩余 10 分钟、2× 倍速时返回 5 分钟；已播完或未知时长返回 0。
+ */
+fun calculateRemainingDurationMs(
+    durationMs: Long,
+    positionMs: Long,
+    speed: Float,
+    ended: Boolean = false,
+): Long {
+    if (ended || durationMs <= 0L) return 0L
+    val rawRemaining = (durationMs - positionMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    if (rawRemaining == 0L) return 0L
+    val effectiveSpeed = speed.takeIf { it.isFinite() && it > 0f } ?: 1f
+    return (rawRemaining / effectiveSpeed.toDouble()).roundToLong()
+}
 
 @Composable
 fun PlayerVideoLayer(
@@ -134,7 +156,7 @@ fun PlayerTopBar(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
+            .background(TopBarGradient)
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
@@ -181,68 +203,92 @@ fun PlayerBottomControls(
     speedControl: @Composable (Modifier) -> Unit,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    onScrubbingChanged: (Boolean) -> Unit = {},
 ) {
-    var scrubValue by remember { mutableStateOf<Float?>(null) }
-    val duration = snapshot.durationMs.coerceAtLeast(0L)
-    val sliderValue = scrubValue ?: if (duration > 0L) (snapshot.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val shownPosition = scrubValue?.let { (it * duration).toLong() } ?: snapshot.positionMs.coerceAtLeast(0L)
-    val remaining = if (snapshot.status == PlaybackStatus.ENDED) 0L else (duration - shownPosition).coerceAtLeast(0L)
-    val progressDescription = stringResource(R.string.player_progress)
+    PlayerBottomControlsLayout(
+        status = snapshot.status,
+        seekStepSeconds = seekStepSeconds,
+        progressSection = {
+            PlayerProgressSection(
+                progress = PlayerProgressState(
+                    status = snapshot.status,
+                    positionMs = snapshot.positionMs,
+                    durationMs = snapshot.durationMs,
+                    speed = snapshot.speed,
+                ),
+                onSeekPreview = onSeekPreview,
+                onSeekCommit = onSeekCommit,
+                onScrubbingChanged = onScrubbingChanged,
+            )
+        },
+        onSeekBack = onSeekBack,
+        onSeekForward = onSeekForward,
+        onPlayPause = onPlayPause,
+        speedControl = speedControl,
+        onOpenQueue = onOpenQueue,
+        modifier = modifier,
+    )
+}
 
+/** 高性能底栏宿主：仅进度子组件订阅高频进度流，下方操作栏不随播放进度重组。 */
+@Composable
+internal fun PlayerBottomControlsHost(
+    progressFlow: StateFlow<PlayerProgressState>,
+    status: PlaybackStatus,
+    seekStepSeconds: Int,
+    onSeekPreview: (Float) -> Unit,
+    onSeekCommit: (Float) -> Unit,
+    onScrubbingChanged: (Boolean) -> Unit,
+    onSeekBack: () -> Unit,
+    onSeekForward: () -> Unit,
+    onPlayPause: () -> Unit,
+    speedControl: @Composable (Modifier) -> Unit,
+    onOpenQueue: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    PlayerBottomControlsLayout(
+        status = status,
+        seekStepSeconds = seekStepSeconds,
+        progressSection = {
+            val progress by progressFlow.collectAsStateWithLifecycle()
+            PlayerProgressSection(
+                progress = progress,
+                onSeekPreview = onSeekPreview,
+                onSeekCommit = onSeekCommit,
+                onScrubbingChanged = onScrubbingChanged,
+            )
+        },
+        onSeekBack = onSeekBack,
+        onSeekForward = onSeekForward,
+        onPlayPause = onPlayPause,
+        speedControl = speedControl,
+        onOpenQueue = onOpenQueue,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PlayerBottomControlsLayout(
+    status: PlaybackStatus,
+    seekStepSeconds: Int,
+    progressSection: @Composable () -> Unit,
+    onSeekBack: () -> Unit,
+    onSeekForward: () -> Unit,
+    onPlayPause: () -> Unit,
+    speedControl: @Composable (Modifier) -> Unit,
+    onOpenQueue: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+            .background(BottomBarGradient)
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
             )
             .padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = PlayerTokens.GapLarge),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = stringResource(R.string.player_time_format, if (shownPosition == 0L) "00:00" else formatDuration(shownPosition), formatDuration(duration)),
-                style = MaterialTheme.typography.labelLarge,
-                color = PlayerText,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = stringResource(
-                    R.string.player_remaining_format,
-                    when {
-                        duration == 0L -> formatDuration(duration)
-                        remaining == 0L -> "00:00"
-                        else -> formatDuration(remaining)
-                    },
-                ),
-                style = MaterialTheme.typography.labelLarge,
-                color = PlayerTextSecondary,
-            )
-        }
-        Slider(
-            value = sliderValue,
-            onValueChange = { value ->
-                scrubValue = value
-                onSeekPreview(value)
-            },
-            onValueChangeFinished = {
-                val value = scrubValue ?: sliderValue
-                onSeekCommit(value)
-                scrubValue = null
-            },
-            enabled = snapshot.durationMs > 0L,
-            colors = SliderDefaults.colors(
-                thumbColor = PlayerText,
-                activeTrackColor = PlayerAccent,
-                inactiveTrackColor = PlayerText.copy(alpha = 0.28f),
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp)
-                .semantics { contentDescription = progressDescription },
-        )
+        progressSection()
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val transportsWidth = PlayerTokens.TransportSize * 2 + PlayerTokens.TransportLargeSize
             val doubleEdge = maxWidth - transportsWidth
@@ -259,11 +305,11 @@ fun PlayerBottomControls(
                         onClick = onSeekBack,
                     )
                     PlayerTransportButton(
-                        icon = if (snapshot.status == PlaybackStatus.PLAYING) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = stringResource(if (snapshot.status == PlaybackStatus.PLAYING) R.string.player_pause else R.string.player_play),
+                        icon = if (status == PlaybackStatus.PLAYING) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = stringResource(if (status == PlaybackStatus.PLAYING) R.string.player_pause else R.string.player_play),
                         onClick = onPlayPause,
                         large = true,
-                        loading = snapshot.status == PlaybackStatus.LOADING,
+                        loading = status == PlaybackStatus.LOADING,
                     )
                     PlayerTransportButton(
                         icon = Icons.Filled.Forward10,
@@ -274,7 +320,7 @@ fun PlayerBottomControls(
             }
             val queue: @Composable () -> Unit = {
                 IconButton(onClick = onOpenQueue) {
-                    Icon(Icons.Outlined.QueueMusic, contentDescription = stringResource(R.string.player_queue), tint = PlayerText)
+                    Icon(Icons.AutoMirrored.Outlined.QueueMusic, contentDescription = stringResource(R.string.player_queue), tint = PlayerText)
                 }
             }
             if (doubleEdge >= PlayerTokens.MinTouchTarget * 2) {
@@ -298,6 +344,79 @@ fun PlayerBottomControls(
             }
         }
     }
+}
+
+@Composable
+private fun PlayerProgressSection(
+    progress: PlayerProgressState,
+    onSeekPreview: (Float) -> Unit,
+    onSeekCommit: (Float) -> Unit,
+    onScrubbingChanged: (Boolean) -> Unit,
+) {
+    var scrubValue by remember { mutableStateOf<Float?>(null) }
+    val duration = progress.durationMs.coerceAtLeast(0L)
+    val sliderValue = scrubValue ?: if (duration > 0L) (progress.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val shownPosition = scrubValue?.let { (it * duration).toLong() } ?: progress.positionMs.coerceAtLeast(0L)
+    val remaining = calculateRemainingDurationMs(
+        durationMs = duration,
+        positionMs = shownPosition,
+        speed = progress.speed,
+        ended = progress.status == PlaybackStatus.ENDED,
+    )
+    val progressDescription = stringResource(R.string.player_progress)
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = PlayerText,
+        activeTrackColor = PlayerAccent,
+        inactiveTrackColor = PlayerText.copy(alpha = 0.28f),
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = stringResource(
+                R.string.player_time_format,
+                if (shownPosition == 0L) "00:00" else formatDuration(shownPosition),
+                formatDuration(duration),
+            ),
+            style = MaterialTheme.typography.labelLarge,
+            color = PlayerText,
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = stringResource(
+                R.string.player_remaining_format,
+                when {
+                    duration == 0L -> formatDuration(duration)
+                    remaining == 0L -> "00:00"
+                    else -> formatDuration(remaining)
+                },
+            ),
+            style = MaterialTheme.typography.labelLarge,
+            color = PlayerTextSecondary,
+        )
+    }
+    Slider(
+        value = sliderValue,
+        onValueChange = { value ->
+            if (scrubValue == null) onScrubbingChanged(true)
+            scrubValue = value
+            onSeekPreview(value)
+        },
+        onValueChangeFinished = {
+            val value = scrubValue ?: sliderValue
+            scrubValue = null
+            onScrubbingChanged(false)
+            onSeekCommit(value)
+        },
+        enabled = progress.durationMs > 0L,
+        colors = sliderColors,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .semantics { contentDescription = progressDescription },
+    )
 }
 
 @Composable

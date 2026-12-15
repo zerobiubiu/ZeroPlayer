@@ -1,6 +1,7 @@
 package com.privateplayer.feature.player
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
@@ -13,22 +14,31 @@ import android.view.KeyEvent
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,19 +47,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.PlaylistPlay
-import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOne
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.material.icons.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +95,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -112,7 +122,7 @@ fun PlayerScreen(
     onBack: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val state by viewModel.chromeState.collectAsStateWithLifecycle()
     val view = LocalView.current
     val context = LocalView.current.context
     val activity = remember(context) { context.findActivity() }
@@ -123,6 +133,8 @@ fun PlayerScreen(
     val volumeFormat = stringResource(R.string.player_gesture_volume)
     val brightnessFormat = stringResource(R.string.player_gesture_brightness)
     val seekDeltaFormat = stringResource(R.string.player_seek_delta_format)
+    val pickerUnavailableText = stringResource(R.string.player_subtitle_picker_unavailable)
+    val sleepPausedText = stringResource(R.string.player_sleep_paused_hint)
 
     var brightness by remember { mutableFloatStateOf(readBrightness(activity)) }
     var volume by remember { mutableIntStateOf(audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0) }
@@ -147,10 +159,22 @@ fun PlayerScreen(
     }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var editingSubtitleAppearance by remember { mutableStateOf(false) }
+    var editingSubtitleDelay by remember { mutableStateOf(false) }
     var showAudioSheet by remember { mutableStateOf(false) }
     var showAspectSheet by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
+    var showSleepSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var sliderScrubbing by remember { mutableStateOf(false) }
+    var lockedHintVisible by remember { mutableStateOf(true) }
+    var lockedHintRevision by remember { mutableIntStateOf(0) }
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            viewModel.importExternalSubtitle(uri.toString()) { message -> showFeedback(message) }
+        }
+    }
+    val anyOverlayOpen = showSubtitleSheet || editingSubtitleAppearance || editingSubtitleDelay ||
+        showAudioSheet || showAspectSheet || showMoreSheet || showSleepSheet || showQueueSheet
     val controlsVisible = state.controlsVisible && !state.locked
     val speedMediaId = state.mediaId
     val speedControl = remember(viewModel, view, speedMediaId, controlsVisible, LocalConfiguration.current) {
@@ -189,11 +213,12 @@ fun PlayerScreen(
     }
     BackHandler { if (speedControl.active) speedControl.dismiss() else closePlayer() }
 
-    // 沉浸式：隐藏系统栏 + 常亮 + 允许画面进入缺口；离开页面时恢复。
+    // 沉浸式：隐藏系统栏 + 允许画面进入缺口；离开页面时恢复亮度、方向、缺口模式与系统栏。
     DisposableEffect(Unit) {
         val window = activity?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val originalOrientation = activity?.requestedOrientation
+        val originalBrightness = window?.attributes?.screenBrightness
         var originalCutout: Int? = null
         if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             originalCutout = window.attributes.layoutInDisplayCutoutMode
@@ -207,16 +232,25 @@ fun PlayerScreen(
         }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
-        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
-            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (originalBrightness != null) applyBrightness(activity, originalBrightness)
             if (originalOrientation != null) activity?.requestedOrientation = originalOrientation
             val restoreCutout = originalCutout
             if (window != null && restoreCutout != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = restoreCutout }
             }
         }
+    }
+
+    // 仅在播放或加载态保持屏幕常亮，暂停/播完/出错时允许系统按设置息屏防烧屏耗电。
+    val keepScreenOn = state.playback.status == PlaybackStatus.PLAYING || state.playback.status == PlaybackStatus.LOADING
+    DisposableEffect(activity, keepScreenOn) {
+        val window = activity?.window
+        if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 
     DisposableEffect(activity, audioManager) {
@@ -282,11 +316,24 @@ fun PlayerScreen(
         }
     }
 
-    // 播放中 4 秒后自动隐藏控制层。
-    LaunchedEffect(controlsVisible, state.playback.status, seekActive, speedControl.active) {
-        if (controlsVisible && state.playback.status == PlaybackStatus.PLAYING && !seekActive && !speedControl.active) {
+    // 播放中 4 秒后自动隐藏控制层；拖动进度条、调速或展开任意面板时暂停倒计时。
+    LaunchedEffect(controlsVisible, state.playback.status, seekActive, sliderScrubbing, speedControl.active, anyOverlayOpen) {
+        if (controlsVisible && state.playback.status == PlaybackStatus.PLAYING &&
+            !seekActive && !sliderScrubbing && !speedControl.active && !anyOverlayOpen
+        ) {
             delay(4_000)
-            if (!speedControl.active) viewModel.setControlsVisible(false)
+            if (!speedControl.active && !sliderScrubbing && !anyOverlayOpen) viewModel.setControlsVisible(false)
+        }
+    }
+
+    // 锁屏后默认 3 秒淡出解锁键，避免遮挡画面；单击任意位置可再次呼出。
+    LaunchedEffect(state.locked, lockedHintRevision) {
+        if (state.locked) {
+            lockedHintVisible = true
+            delay(3_000)
+            lockedHintVisible = false
+        } else {
+            lockedHintVisible = true
         }
     }
 
@@ -320,7 +367,7 @@ fun PlayerScreen(
                         volume = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: volume).coerceIn(0, maxVolume)
                         baseVolume = volume
                         dragOnLeftHalf = gesture.position.x < gesture.size.width / 2f
-                        baseSeekMs = state.playback.positionMs
+                        baseSeekMs = viewModel.currentPositionMs()
                         baseSeekMediaId = state.mediaId
                         seekPreview = null
                         seekActive = false
@@ -493,8 +540,9 @@ fun PlayerScreen(
                 }
                 Spacer(Modifier.weight(1f))
                 AnimatedVisibility(visible = controlsVisible, enter = fadeIn(), exit = fadeOut()) {
-                    PlayerBottomControls(
-                        snapshot = state.playback,
+                    PlayerBottomControlsHost(
+                        progressFlow = viewModel.progressState,
+                        status = state.playback.status,
                         seekStepSeconds = state.playbackPrefs.seekStepSeconds,
                         onSeekPreview = { fraction ->
                             val duration = state.playback.durationMs
@@ -508,6 +556,7 @@ fun PlayerScreen(
                             val duration = state.playback.durationMs
                             if (duration > 0) viewModel.seekTo((fraction * duration).toLong())
                         },
+                        onScrubbingChanged = { sliderScrubbing = it },
                         onSeekBack = { viewModel.seekBy(-state.playbackPrefs.seekStepSeconds * 1_000L) },
                         onSeekForward = { viewModel.seekBy(state.playbackPrefs.seekStepSeconds * 1_000L) },
                         onPlayPause = viewModel::playPause,
@@ -523,24 +572,61 @@ fun PlayerScreen(
                 preferences = state.subtitlePrefs,
                 actions = remember(viewModel) {
                     com.privateplayer.core.design.components.SubtitleAppearanceActions(
-                        viewModel::setSubtitleFontScale, viewModel::setSubtitleFont, viewModel::setSubtitleFontStyle,
-                        viewModel::setSubtitleTextColor, viewModel::setSubtitleBackground,
-                        viewModel::setSubtitleVerticalOffset, viewModel::setSubtitleOverrideAss,
+                        fontScale = viewModel::setSubtitleFontScale,
+                        font = viewModel::setSubtitleFont,
+                        fontStyle = viewModel::setSubtitleFontStyle,
+                        textColor = viewModel::setSubtitleTextColor,
+                        background = viewModel::setSubtitleBackground,
+                        verticalOffset = viewModel::setSubtitleVerticalOffset,
+                        overrideAss = viewModel::setSubtitleOverrideAss,
+                        preview = viewModel::previewSubtitleStyle,
                     )
                 },
+                onResetAll = viewModel::resetSubtitleAppearance,
+                onSwitchDelay = { editingSubtitleAppearance = false; editingSubtitleDelay = true },
                 onBack = { editingSubtitleAppearance = false; showSubtitleSheet = true },
                 onDone = { editingSubtitleAppearance = false },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
 
-        if (state.locked) {
-            LockedIndicator(
-                onUnlock = viewModel::toggleLock,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(16.dp),
+        if (editingSubtitleDelay) {
+            PlayerSubtitleDelayPanel(
+                subtitleDelayMs = state.subtitleDelayMs,
+                delayStepMs = state.subtitlePrefs.delayStepMs,
+                onAdjustDelay = viewModel::adjustSubtitleDelay,
+                onResetDelay = viewModel::resetSubtitleDelay,
+                onSwitchAppearance = { editingSubtitleDelay = false; editingSubtitleAppearance = true },
+                onBack = { editingSubtitleDelay = false; showSubtitleSheet = true },
+                onDone = { editingSubtitleDelay = false },
+                modifier = Modifier.align(Alignment.TopCenter),
             )
+        }
+
+        if (state.locked) {
+            // 锁屏态捕获单击呼出解锁键，不放行其他手势；按钮避开异形屏安全区。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { lockedHintRevision++ },
+            ) {
+                AnimatedVisibility(
+                    visible = lockedHintVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                        )
+                        .padding(16.dp),
+                ) {
+                    LockedIndicator(onUnlock = viewModel::toggleLock)
+                }
+            }
         }
 
     }
@@ -568,7 +654,7 @@ fun PlayerScreen(
                 listOf(
                     SheetAction(
                         label = stringResource(R.string.player_audio_none),
-                        icon = Icons.Outlined.VolumeOff,
+                        icon = Icons.AutoMirrored.Outlined.VolumeOff,
                         kind = SheetActionKind.Status,
                         enabled = false,
                         onClick = {},
@@ -578,7 +664,7 @@ fun PlayerScreen(
                 state.audioTracks.map { track ->
                     SheetAction(
                         label = track.label,
-                        icon = Icons.Outlined.VolumeUp,
+                        icon = Icons.AutoMirrored.Outlined.VolumeUp,
                         kind = SheetActionKind.SingleChoice,
                         selected = track.id == state.selectedAudioTrackId,
                         supportingText = track.codec,
@@ -611,8 +697,45 @@ fun PlayerScreen(
                     showMoreSheet = false
                     showAspectSheet = true
                 },
+                onOpenSleepTimer = {
+                    showMoreSheet = false
+                    showSleepSheet = true
+                },
             ),
             onDismiss = { showMoreSheet = false },
+        )
+    }
+
+    if (showSleepSheet) {
+        val currentOption = when (val timer = state.sleepTimer) {
+            SleepTimerState.Off -> SleepTimerOption.OFF
+            SleepTimerState.EndOfEpisode -> SleepTimerOption.END_OF_EPISODE
+            is SleepTimerState.Countdown -> timer.option
+        }
+        ActionSheet(
+            title = stringResource(R.string.player_sleep_timer),
+            immersive = true,
+            actions = SleepTimerOption.entries.map { option ->
+                SheetAction(
+                    label = stringResource(option.labelRes),
+                    icon = Icons.Outlined.Bedtime,
+                    kind = SheetActionKind.SingleChoice,
+                    selected = option == currentOption,
+                    supportingText = if (option == currentOption && state.sleepTimer is SleepTimerState.Countdown) {
+                        stringResource(
+                            R.string.player_sleep_remaining,
+                            formatDuration((state.sleepTimer as SleepTimerState.Countdown).remainingSeconds * 1_000L),
+                        )
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        viewModel.setSleepTimer(option) { showFeedback(sleepPausedText) }
+                        showSleepSheet = false
+                    },
+                )
+            },
+            onDismiss = { showSleepSheet = false },
         )
     }
 
@@ -638,10 +761,22 @@ fun PlayerScreen(
 
     if (showSubtitleSheet) {
         SubtitleSheet(
-            state = state,
+            tracks = state.subtitleTracks,
+            selectedTrackId = state.selectedSubtitleTrackId,
+            subtitleDelayMs = state.subtitleDelayMs,
+            delayStepMs = state.subtitlePrefs.delayStepMs,
             onSelectTrack = viewModel::selectSubtitleTrack,
+            onImportSubtitle = {
+                showSubtitleSheet = false
+                try {
+                    subtitlePicker.launch(arrayOf("*/*"))
+                } catch (_: ActivityNotFoundException) {
+                    showFeedback(pickerUnavailableText)
+                }
+            },
             onAdjustDelay = viewModel::adjustSubtitleDelay,
             onResetDelay = viewModel::resetSubtitleDelay,
+            onLiveDelay = { showSubtitleSheet = false; editingSubtitleDelay = true },
             onAppearance = { showSubtitleSheet = false; editingSubtitleAppearance = true },
             onDismiss = { showSubtitleSheet = false },
         )
@@ -652,7 +787,7 @@ fun PlayerScreen(
 /** 播放模式各自使用语义相符的图标，避免四种模式共用同一个图标。 */
 private val PlayMode.icon: ImageVector
     get() = when (this) {
-        PlayMode.SEQUENTIAL -> Icons.Outlined.PlaylistPlay
+        PlayMode.SEQUENTIAL -> Icons.AutoMirrored.Outlined.PlaylistPlay
         PlayMode.REPEAT_ONE -> Icons.Outlined.RepeatOne
         PlayMode.REPEAT_ALL -> Icons.Outlined.Repeat
         PlayMode.SHUFFLE -> Icons.Outlined.Shuffle
@@ -685,28 +820,54 @@ fun moreSheetActions(
     onLock: () -> Unit,
     onOpenAudio: () -> Unit,
     onOpenAspect: () -> Unit,
-): List<SheetAction> = listOf(
-    SheetAction(
-        label = stringResource(R.string.player_lock_screen),
-        icon = Icons.Outlined.Lock,
-        kind = SheetActionKind.Action,
-        onClick = onLock,
-    ),
-    SheetAction(
-        label = stringResource(R.string.player_audio_sheet_title),
-        icon = Icons.Outlined.VolumeUp,
-        kind = SheetActionKind.Navigation,
-        supportingText = state.audioTracks.firstOrNull { it.id == state.selectedAudioTrackId }?.label,
-        onClick = onOpenAudio,
-    ),
-    SheetAction(
-        label = stringResource(R.string.player_aspect),
-        icon = Icons.Outlined.AspectRatio,
-        kind = SheetActionKind.Navigation,
-        supportingText = stringResource(state.playback.aspect.labelRes),
-        onClick = onOpenAspect,
-    ),
-)
+    onOpenSleepTimer: (() -> Unit)? = null,
+): List<SheetAction> = buildList {
+    add(
+        SheetAction(
+            label = stringResource(R.string.player_lock_screen),
+            icon = Icons.Outlined.Lock,
+            kind = SheetActionKind.Action,
+            onClick = onLock,
+        ),
+    )
+    add(
+        SheetAction(
+            label = stringResource(R.string.player_audio_sheet_title),
+            icon = Icons.AutoMirrored.Outlined.VolumeUp,
+            kind = SheetActionKind.Navigation,
+            supportingText = state.audioTracks.firstOrNull { it.id == state.selectedAudioTrackId }?.label,
+            onClick = onOpenAudio,
+        ),
+    )
+    add(
+        SheetAction(
+            label = stringResource(R.string.player_aspect),
+            icon = Icons.Outlined.AspectRatio,
+            kind = SheetActionKind.Navigation,
+            supportingText = stringResource(state.playback.aspect.labelRes),
+            onClick = onOpenAspect,
+        ),
+    )
+    if (onOpenSleepTimer != null) {
+        val sleepSummary = when (val timer = state.sleepTimer) {
+            SleepTimerState.Off -> stringResource(R.string.player_sleep_off)
+            SleepTimerState.EndOfEpisode -> stringResource(R.string.player_sleep_end_of_episode)
+            is SleepTimerState.Countdown -> stringResource(
+                R.string.player_sleep_remaining,
+                formatDuration(timer.remainingSeconds * 1_000L),
+            )
+        }
+        add(
+            SheetAction(
+                label = stringResource(R.string.player_sleep_timer),
+                icon = Icons.Outlined.Bedtime,
+                kind = SheetActionKind.Navigation,
+                supportingText = sleepSummary,
+                onClick = onOpenSleepTimer,
+            ),
+        )
+    }
+}
 
 
 /**
@@ -826,7 +987,7 @@ fun PlaybackQueueSheet(
                 QueueActionButton(
                     label = stringResource(R.string.player_previous),
                     icon = Icons.Outlined.SkipPrevious,
-                    enabled = state.queueIndex > 0,
+                    enabled = state.queueIndex > 0 || (state.playMode == PlayMode.REPEAT_ALL && state.queue.size > 1),
                     onClick = onPlayPrevious,
                     modifier = Modifier.weight(1f),
                 )
@@ -895,7 +1056,7 @@ private fun Activity?.toggleOrientation() {
     activity.requestedOrientation = if (activity.resources.configuration.orientation ==
         android.content.res.Configuration.ORIENTATION_LANDSCAPE
     ) {
-        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
     } else {
         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }

@@ -21,11 +21,13 @@ import com.privateplayer.domain.repository.FileTreeRepository
 import com.privateplayer.domain.repository.MediaFileLocator
 import com.privateplayer.domain.repository.MediaRepository
 import com.privateplayer.domain.repository.SettingsRepository
+import com.privateplayer.domain.repository.SubtitleImportResult
 import com.privateplayer.domain.repository.SubtitleStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,6 +62,22 @@ data class QueueItem(
     val path: String,
 )
 
+/** 睡眠定时预设档位。 */
+enum class SleepTimerOption(@StringRes val labelRes: Int, val durationMinutes: Int?) {
+    OFF(R.string.player_sleep_off, null),
+    END_OF_EPISODE(R.string.player_sleep_end_of_episode, null),
+    MIN_15(R.string.player_sleep_15m, 15),
+    MIN_30(R.string.player_sleep_30m, 30),
+    MIN_60(R.string.player_sleep_60m, 60),
+}
+
+/** 当前生效的睡眠定时状态。 */
+sealed interface SleepTimerState {
+    data object Off : SleepTimerState
+    data object EndOfEpisode : SleepTimerState
+    data class Countdown(val option: SleepTimerOption, val remainingSeconds: Long) : SleepTimerState
+}
+
 data class PlayerUiState(
     val isLoading: Boolean = true,
     val mediaId: Long = 0L,
@@ -78,6 +96,7 @@ data class PlayerUiState(
     val queue: List<QueueItem> = emptyList(),
     val queueIndex: Int = 0,
     val playMode: PlayMode = PlayMode.SEQUENTIAL,
+    val sleepTimer: SleepTimerState = SleepTimerState.Off,
     val autoPlayNext: Boolean = true,
     val controlsVisible: Boolean = true,
     val locked: Boolean = false,
@@ -87,7 +106,11 @@ data class PlayerUiState(
     val gesturePrefs: GesturePreferences = GesturePreferences(),
     val subtitlePrefs: SubtitlePreferences = SubtitlePreferences(),
 ) {
-    val hasNext: Boolean get() = queueIndex < queue.lastIndex
+    val hasNext: Boolean
+        get() = when (playMode) {
+            PlayMode.REPEAT_ALL, PlayMode.SHUFFLE -> queue.size > 1
+            else -> queueIndex < queue.lastIndex
+        }
 }
 
 /** 与 MediaSessionService 同生共死的播放业务；页面不拥有引擎。 */
@@ -100,6 +123,7 @@ internal class PlaybackSession(
     private val subtitleStore: SubtitleStore,
     private val settingsRepository: SettingsRepository,
     private val saveProgress: (PlaybackProgress) -> Unit,
+    private val saveSubtitleTrack: (mediaId: Long, trackId: String) -> Unit,
     private val saveSubtitleDelay: (mediaId: Long, delayMs: Long) -> Unit,
     private val awaitSubtitleWrites: suspend () -> Unit,
     private val scope: CoroutineScope,
@@ -116,11 +140,13 @@ internal class PlaybackSession(
     @Volatile private var loadStage = "尚未装载"
     private val transitionMutex = Mutex()
     /** UI 请求的队列跳转是否在执行；受理判定在主线程，执行在切源门内。 */
-    private var queueSwitchInFlight = false
+    private val queueSwitchInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private var handlingEnd = false
     private var watchedDeltaMs = 0L
     private var lastTickPosition = 0L
     private var progressJob: Job? = null
+    private var pausedPersistJob: Job? = null
+    private var sleepTimerJob: Job? = null
     /** 本次装载是否已经计过播放次数：每次装载只 +1，避免每 5 秒保存进度都累加。 */
     private var playCountRecorded = false
     private var hasPlayed = false
@@ -209,7 +235,7 @@ internal class PlaybackSession(
             }
         }
         // 外部重新装载可能顶掉尚未执行的队列跳转，同步清除受理标记。
-        queueSwitchInFlight = false
+        queueSwitchInFlight.set(false)
     }
 
     /** 与切源共用门：旧媒体命令不能越过新的 load 作用于新媒体。 */
@@ -278,13 +304,35 @@ internal class PlaybackSession(
     private fun observeEngine() {
         scope.launch {
             engine.snapshot.collect { snapshot ->
+                val media = currentMedia
+                if (media == null || snapshot.mediaId != media.id) return@collect
+                val previous = state.value.playback
+                val purePlayingTick = previous.status == PlaybackStatus.PLAYING &&
+                    snapshot.status == PlaybackStatus.PLAYING &&
+                    previous.mediaId == snapshot.mediaId &&
+                    previous.speed == snapshot.speed &&
+                    previous.durationMs == snapshot.durationMs &&
+                    snapshot.errorMessage == null
+                if (purePlayingTick) {
+                    // 高频纯进度帧不争抢切源锁，避免与加载、切集和系统命令互相排队。
+                    hasPlayed = true
+                    if (lastTickPosition > 0 && snapshot.positionMs > lastTickPosition) {
+                        val delta = (snapshot.positionMs - lastTickPosition)
+                            .coerceAtMost((snapshot.speed * 1_000L).toLong() + 500L)
+                        watchedDeltaMs += delta
+                    }
+                    lastTickPosition = snapshot.positionMs
+                    state.update { it.copy(playback = snapshot) }
+                    return@collect
+                }
                 transitionMutex.withLock {
                     if (snapshot.mediaId != currentMedia?.id) return@withLock
-                    val previous = state.value.playback
+                    val before = state.value.playback
                     if (snapshot.status == PlaybackStatus.PLAYING) {
                         hasPlayed = true
                         if (lastTickPosition > 0 && snapshot.positionMs > lastTickPosition) {
-                            val delta = (snapshot.positionMs - lastTickPosition).coerceAtMost((snapshot.speed * 1_000L).toLong() + 500L)
+                            val delta = (snapshot.positionMs - lastTickPosition)
+                                .coerceAtMost((snapshot.speed * 1_000L).toLong() + 500L)
                             watchedDeltaMs += delta
                         }
                     }
@@ -306,8 +354,12 @@ internal class PlaybackSession(
                             }
                         }
                     }
-                    if (snapshot.status == PlaybackStatus.PLAYING) handlingEnd = false
-                    if (previous.status != PlaybackStatus.PLAYING && snapshot.status == PlaybackStatus.PLAYING) {
+                    if (snapshot.status == PlaybackStatus.PLAYING) {
+                        handlingEnd = false
+                        pausedPersistJob?.cancel()
+                        pausedPersistJob = null
+                    }
+                    if (before.status != PlaybackStatus.PLAYING && snapshot.status == PlaybackStatus.PLAYING) {
                         startProgressTicker()
                         val info = engine.mediaInfo()
                         state.update { it.copy(mediaInfo = info) }
@@ -315,10 +367,18 @@ internal class PlaybackSession(
                     if (snapshot.status != PlaybackStatus.PLAYING) {
                         progressJob?.cancel()
                         progressJob = null
-                        if (snapshot.status == PlaybackStatus.PAUSED &&
-                            (previous.status != PlaybackStatus.PAUSED || snapshot.positionMs != previous.positionMs)
-                        ) persistProgress()
-                        if (snapshot.status == PlaybackStatus.ERROR && previous.status != PlaybackStatus.ERROR) {
+                        if (snapshot.status == PlaybackStatus.PAUSED) {
+                            if (before.status != PlaybackStatus.PAUSED) {
+                                pausedPersistJob?.cancel()
+                                pausedPersistJob = null
+                                persistProgress()
+                            } else if (snapshot.positionMs != before.positionMs) {
+                                schedulePausedPersist()
+                            }
+                        }
+                        if (snapshot.status == PlaybackStatus.ERROR && before.status != PlaybackStatus.ERROR) {
+                            pausedPersistJob?.cancel()
+                            pausedPersistJob = null
                             persistProgress()
                             engine.pause()
                         }
@@ -432,8 +492,11 @@ internal class PlaybackSession(
         }
         val treePath = media.relativePath.removePrefix("media/")
         loadStage = "发现外挂及同目录字幕"
-        val subtitles = (subtitleStore.list(media.id).map { it.absolutePath } +
+        val rawSubtitles = (subtitleStore.list(media.id).map { it.absolutePath } +
             fileTreeRepository.matchingSubtitles(treePath)).distinct()
+        val subtitles = withContext(ioDispatcher) {
+            rawSubtitles.map { fileLocator.prepareSubtitleForPlayback(it) }
+        }
         val startPosition = retryPosition ?: settings.playback.progressMode.positionOnOpen(
             media.playbackPositionMs, media.durationMs,
         )
@@ -529,7 +592,14 @@ internal class PlaybackSession(
                 try {
                     persistProgress()
                     val settings = settingsRepository.observeSettings().first()
+                    val stopForSleep = state.value.sleepTimer is SleepTimerState.EndOfEpisode
+                    if (stopForSleep) {
+                        sleepTimerJob?.cancel()
+                        sleepTimerJob = null
+                        state.update { it.copy(sleepTimer = SleepTimerState.Off) }
+                    }
                     val continued = when {
+                        stopForSleep -> false
                         state.value.playMode == PlayMode.REPEAT_ONE -> {
                             engine.seekTo(0L)
                             engine.play()
@@ -537,8 +607,8 @@ internal class PlaybackSession(
                         }
                         !settings.playback.autoPlayNext -> false
                         state.value.playMode == PlayMode.SHUFFLE -> playQueueIndex(randomIndex(), settings)
-                        state.value.hasNext -> playQueueIndex(state.value.queueIndex + 1, settings)
-                        state.value.playMode == PlayMode.REPEAT_ALL -> playQueueIndex(0, settings)
+                        state.value.queueIndex < state.value.queue.lastIndex -> playQueueIndex(state.value.queueIndex + 1, settings)
+                        state.value.playMode == PlayMode.REPEAT_ALL && state.value.queue.isNotEmpty() -> playQueueIndex(0, settings)
                         else -> false
                     }
                     if (!continued) engine.pause()
@@ -599,13 +669,15 @@ internal class PlaybackSession(
 
     fun pauseForFailure() = onCurrentMedia(Player.COMMAND_PLAY_PAUSE) { engine.pause() }
 
-    fun seekTo(positionMs: Long) = onCurrentMedia(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) { engine.seekTo(positionMs) }
+    fun seekTo(positionMs: Long) = onCurrentMedia(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) {
+        engine.seekTo(positionMs, exact = !state.value.playbackPrefs.fastSeekEnabled)
+    }
 
     fun seekBy(deltaMs: Long) = onCurrentMedia(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) {
         val snapshot = engine.snapshot.value
         val target = (snapshot.positionMs + deltaMs)
             .coerceIn(0L, snapshot.durationMs.coerceAtLeast(0L))
-        engine.seekTo(target)
+        engine.seekTo(target, exact = !state.value.playbackPrefs.fastSeekEnabled)
     }
 
     private fun newSpeedRequestLocked(speed: Float, remote: Boolean = false, restoreOnDiscard: Float? = null): SpeedRequest {
@@ -703,18 +775,12 @@ internal class PlaybackSession(
 
     fun selectAudioTrack(trackId: String?) = onCurrentMedia { engine.selectAudioTrack(trackId) }
 
-    /** 用户切换字幕时记住选择：具体轨道 ID 或 off（关闭），下次打开同一视频自动恢复。 */
+    /** 用户切换字幕时记住选择：经应用级字幕写入队列落盘，切字幕秒退或切集不丢记忆。 */
     fun selectSubtitleTrack(trackId: String?) {
         onCurrentMedia {
             engine.selectSubtitleTrack(trackId)
             val mediaId = currentMedia?.id ?: return@onCurrentMedia
-            val remembered = trackId ?: SUBTITLE_OFF
-            scope.launch {
-                runCatching { mediaRepository.setSelectedSubtitleTrack(mediaId, remembered) }
-                    .onFailure { error ->
-                        reportError(context.getString(R.string.player_error_subtitle_save, error.message ?: context.getString(R.string.player_unknown_error)))
-                    }
-            }
+            saveSubtitleTrack(mediaId, trackId ?: SUBTITLE_OFF)
         }
     }
 
@@ -728,6 +794,70 @@ internal class PlaybackSession(
             engine.selectSubtitleTrack(null)
         } else if (tracks.any { it.id == remembered }) {
             engine.selectSubtitleTrack(remembered)
+        }
+    }
+
+    /** 播放过程中直接导入外挂字幕并立刻选中，无需退出播放器。 */
+    fun importExternalSubtitle(uri: String, onMessage: (String) -> Unit) {
+        val mediaId = currentMedia?.id ?: return
+        scope.launch {
+            val result = withContext(ioDispatcher) { subtitleStore.importAndLocate(mediaId, uri) }
+            when (result) {
+                is SubtitleImportResult.Imported -> {
+                    val playablePath = withContext(ioDispatcher) {
+                        fileLocator.prepareSubtitleForPlayback(result.file.absolutePath)
+                    }
+                    transitionMutex.withLock {
+                        if (currentMedia?.id == mediaId) {
+                            engine.addExternalSubtitle(playablePath, select = true)
+                            state.update {
+                                it.copy(subtitleFileNames = (it.subtitleFileNames + result.file.name).distinct())
+                            }
+                            engine.subtitleTracks.value.firstOrNull { it.isDefault }?.id?.let { selectedId ->
+                                saveSubtitleTrack(mediaId, selectedId)
+                            }
+                        }
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        onMessage(context.getString(R.string.player_subtitle_import_success, result.file.name))
+                    }
+                }
+                is SubtitleImportResult.Failure -> {
+                    withContext(Dispatchers.Main.immediate) {
+                        onMessage(context.getString(R.string.player_subtitle_import_failed, result.message))
+                    }
+                }
+            }
+        }
+    }
+
+    /** 拖动字幕外观滑块时即时预览到引擎，不写 DataStore。 */
+    fun previewSubtitleStyle(preferences: SubtitlePreferences) {
+        engine.setSubtitleStyle(preferences)
+    }
+
+    /** 设置睡眠定时：支持按分钟倒计时或播完本集自动暂停。 */
+    fun setSleepTimer(option: SleepTimerOption, onExpired: (() -> Unit)? = null) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        when (option) {
+            SleepTimerOption.OFF -> state.update { it.copy(sleepTimer = SleepTimerState.Off) }
+            SleepTimerOption.END_OF_EPISODE -> state.update { it.copy(sleepTimer = SleepTimerState.EndOfEpisode) }
+            else -> {
+                val totalSeconds = (option.durationMinutes ?: return) * 60L
+                state.update { it.copy(sleepTimer = SleepTimerState.Countdown(option, totalSeconds)) }
+                sleepTimerJob = scope.launch {
+                    var remaining = totalSeconds
+                    while (remaining > 0L) {
+                        delay(1_000L)
+                        remaining--
+                        state.update { it.copy(sleepTimer = SleepTimerState.Countdown(option, remaining)) }
+                    }
+                    state.update { it.copy(sleepTimer = SleepTimerState.Off) }
+                    engine.pause()
+                    withContext(Dispatchers.Main.immediate) { onExpired?.invoke() }
+                }
+            }
         }
     }
 
@@ -777,9 +907,15 @@ internal class PlaybackSession(
         scope.launch {
             transitionMutex.withLock {
                 val settings = settingsRepository.observeSettings().first()
-                when (state.value.playMode) {
-                    PlayMode.SHUFFLE -> playQueueIndex(randomIndex(), settings)
-                    else -> if (state.value.hasNext) playQueueIndex(state.value.queueIndex + 1, settings)
+                val snapshot = state.value
+                when (snapshot.playMode) {
+                    PlayMode.SHUFFLE -> if (snapshot.queue.size > 1) playQueueIndex(randomIndex(), settings)
+                    PlayMode.REPEAT_ALL -> if (snapshot.queue.size > 1) {
+                        playQueueIndex((snapshot.queueIndex + 1) % snapshot.queue.size, settings)
+                    }
+                    else -> if (snapshot.queueIndex < snapshot.queue.lastIndex) {
+                        playQueueIndex(snapshot.queueIndex + 1, settings)
+                    }
                 }
                 Unit
             }
@@ -790,7 +926,12 @@ internal class PlaybackSession(
         scope.launch {
             transitionMutex.withLock {
                 val settings = settingsRepository.observeSettings().first()
-                if (state.value.queueIndex > 0) playQueueIndex(state.value.queueIndex - 1, settings)
+                val snapshot = state.value
+                when {
+                    snapshot.queueIndex > 0 -> playQueueIndex(snapshot.queueIndex - 1, settings)
+                    snapshot.playMode == PlayMode.REPEAT_ALL && snapshot.queue.size > 1 ->
+                        playQueueIndex(snapshot.queue.lastIndex, settings)
+                }
                 Unit
             }
         }
@@ -812,10 +953,10 @@ internal class PlaybackSession(
                 currentIndex = snapshot.queueIndex,
                 targetMediaId = target.mediaId,
                 currentMediaId = snapshot.mediaId,
-                switchInFlight = queueSwitchInFlight,
+                switchInFlight = queueSwitchInFlight.get(),
             )
         ) return
-        queueSwitchInFlight = true
+        if (!queueSwitchInFlight.compareAndSet(false, true)) return
         scope.launch {
             try {
                 transitionMutex.withLock {
@@ -823,7 +964,7 @@ internal class PlaybackSession(
                     playQueueIndex(index, settings)
                 }
             } finally {
-                queueSwitchInFlight = false
+                queueSwitchInFlight.set(false)
             }
         }
     }
@@ -854,6 +995,14 @@ internal class PlaybackSession(
     }
 
     // ------------------------------------------------------------- 进度持久化
+
+    private fun schedulePausedPersist() {
+        pausedPersistJob?.cancel()
+        pausedPersistJob = scope.launch {
+            delay(PAUSED_PERSIST_DEBOUNCE_MS)
+            transitionMutex.withLock { persistProgress() }
+        }
+    }
 
     private fun startProgressTicker() {
         progressJob?.cancel()
@@ -888,6 +1037,10 @@ internal class PlaybackSession(
 
     /** 与切源及外部命令串行；完成持久化入队后才销毁唯一原生引擎。 */
     suspend fun closeAndRelease() = transitionMutex.withLock {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        pausedPersistJob?.cancel()
+        pausedPersistJob = null
         persistProgress()
         mutableMedia.value = null
         synchronized(speedLock) { withdrawSpeedGestureLocked() }
@@ -898,6 +1051,7 @@ internal class PlaybackSession(
 
     companion object {
         private const val PROGRESS_SAVE_INTERVAL_MS = 5_000L
+        private const val PAUSED_PERSIST_DEBOUNCE_MS = 350L
         private const val MAX_SUBTITLE_DELAY_MS = 60_000L
         private const val MAX_ARTWORK_BYTES = 256 * 1024
     }

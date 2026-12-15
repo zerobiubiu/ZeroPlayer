@@ -89,6 +89,16 @@ fun Modifier.playerGestures(
 
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = true)
+            // 屏幕四边保留系统全面屏手势区，防止下拉通知栏或侧滑返回误触发亮度/音量/进度手势。
+            val edgeVerticalPx = EDGE_GUARD_VERTICAL_DP * density
+            val edgeHorizontalPx = EDGE_GUARD_HORIZONTAL_DP * density
+            val inEdgeGuard = size.width > edgeHorizontalPx * 4 && size.height > edgeVerticalPx * 4 && (
+                down.position.y < edgeVerticalPx ||
+                    down.position.y > size.height - edgeVerticalPx ||
+                    down.position.x < edgeHorizontalPx ||
+                    down.position.x > size.width - edgeHorizontalPx
+                )
+            if (inEdgeGuard) return@awaitEachGesture
             down.consume()
             val zone = doubleTapZone(down.position.x, size.width, size.height)
             // 二次按下时领取仍待定的首击，而非在两次抬手间用旧时间戳猜测。
@@ -183,3 +193,5 @@ fun Modifier.playerGestures(
 }
 
 private const val LONG_PRESS_TIMEOUT_MS = 450L
+private const val EDGE_GUARD_VERTICAL_DP = 28f
+private const val EDGE_GUARD_HORIZONTAL_DP = 20f

@@ -2,6 +2,7 @@
 <!-- core/design 共享组件自身的通用文案。功能级文案由各 feature 模块资源提供，经参数传入。 -->
 <resources>
     <string name="design_cancel">取消</string>
+    <string name="design_close">关闭</string>
     <string name="design_back">返回</string>
     <string name="design_retry">重试</string>
     <string name="design_loading">加载中…</string>
@@ -48,6 +49,8 @@
     <string name="design_subtitle_position_down">向下 %1$d%%</string>
     <string name="design_subtitle_position_default">默认位置</string>
     <string name="design_subtitle_reset">重置</string>
+    <string name="design_subtitle_decrease">减小%1$s</string>
+    <string name="design_subtitle_increase">增大%1$s</string>
     <string name="design_subtitle_override_ass">覆盖 ASS 字幕样式</string>
     <string name="design_subtitle_format_note">关闭时保留 ASS 原样式；图像字幕不能更改字体或颜色。</string>
 

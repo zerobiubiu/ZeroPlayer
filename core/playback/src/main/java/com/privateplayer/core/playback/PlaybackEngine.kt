@@ -130,6 +130,11 @@ interface PlaybackEngine {
 
     fun seekTo(positionMs: Long)
 
+    /** 跳转播放位置；[exact] 为 false 时允许按关键帧快速定位。 */
+    fun seekTo(positionMs: Long, exact: Boolean) {
+        seekTo(positionMs)
+    }
+
     fun setSpeed(speed: Float)
 
     fun setVolume(volume: Float)
@@ -137,6 +142,9 @@ interface PlaybackEngine {
     fun selectAudioTrack(trackId: String?)
 
     fun selectSubtitleTrack(trackId: String?)
+
+    /** 播放过程中动态装载私有目录中的外挂字幕文件。 */
+    fun addExternalSubtitle(absolutePath: String, select: Boolean = true) {}
 
     /** 字幕延迟，正数表示字幕延后。 */
     fun setSubtitleDelay(delayMs: Long)

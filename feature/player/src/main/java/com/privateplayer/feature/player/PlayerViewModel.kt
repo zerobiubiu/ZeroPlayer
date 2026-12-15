@@ -3,14 +3,30 @@ package com.privateplayer.feature.player
 import android.view.Surface
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.privateplayer.core.playback.PlaybackSnapshot
+import com.privateplayer.core.playback.PlaybackStatus
 import com.privateplayer.domain.model.SubtitleBackground
 import com.privateplayer.domain.model.SubtitleFont
 import com.privateplayer.domain.model.SubtitleFontStyle
+import com.privateplayer.domain.model.SubtitlePreferences
 import com.privateplayer.domain.model.SubtitleTextColor
 import com.privateplayer.domain.model.VideoAspect
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+
+/** 高频进度切片：仅由可见的底部进度条订阅，避免全屏观影与面板随每帧进度重组。 */
+data class PlayerProgressState(
+    val status: PlaybackStatus = PlaybackStatus.IDLE,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val speed: Float = 1.0f,
+)
 
 /** 页面只借用播放服务；离开页面不会暂停或释放共享引擎。 */
 @HiltViewModel
@@ -21,6 +37,41 @@ class PlayerViewModel @Inject constructor(
     private val initialMediaId = savedStateHandle.get<String>(PlayerRouteArgs.ARG_MEDIA_ID)?.toLongOrNull() ?: -1L
     private var requestedMedia = false
     val uiState: StateFlow<PlayerUiState> = coordinator.uiState
+
+    /** 剥离高频 positionMs / bufferedMs 后的界面骨架状态，供 PlayerScreen 顶层收集。 */
+    val chromeState: StateFlow<PlayerUiState> = coordinator.uiState
+        .map { state ->
+            state.copy(
+                playback = state.playback.copy(positionMs = 0L, bufferedMs = 0L),
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            coordinator.uiState.value.let { it.copy(playback = it.playback.copy(positionMs = 0L, bufferedMs = 0L)) },
+        )
+
+    /** 仅含进度条所需的高频字段，只在底部进度区可见时收集。 */
+    val progressState: StateFlow<PlayerProgressState> = coordinator.uiState
+        .map { state ->
+            PlayerProgressState(
+                status = state.playback.status,
+                positionMs = state.playback.positionMs,
+                durationMs = state.playback.durationMs,
+                speed = state.playback.speed,
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            coordinator.uiState.value.playback.let {
+                PlayerProgressState(it.status, it.positionMs, it.durationMs, it.speed)
+            },
+        )
+
+    fun currentPositionMs(): Long = coordinator.uiState.value.playback.positionMs
 
     fun onStart() {
         if (coordinator.openFromVisibleUi(initialMediaId, !requestedMedia)) requestedMedia = true
@@ -39,6 +90,12 @@ class PlayerViewModel @Inject constructor(
     fun setAspect(aspect: VideoAspect) = coordinator.setAspect(aspect)
     fun selectAudioTrack(id: String?) = coordinator.selectAudioTrack(id)
     fun selectSubtitleTrack(id: String?) = coordinator.selectSubtitleTrack(id)
+    fun importExternalSubtitle(uri: String, onMessage: (String) -> Unit) =
+        coordinator.importExternalSubtitle(uri, onMessage)
+    fun previewSubtitleStyle(preferences: SubtitlePreferences) = coordinator.previewSubtitleStyle(preferences)
+    fun resetSubtitleAppearance() = coordinator.resetSubtitleAppearance()
+    fun setSleepTimer(option: SleepTimerOption, onExpired: (() -> Unit)? = null) =
+        coordinator.setSleepTimer(option, onExpired)
     fun adjustSubtitleDelay(deltaMs: Long) = coordinator.adjustSubtitleDelay(deltaMs)
     fun resetSubtitleDelay() = coordinator.resetSubtitleDelay()
     fun setSubtitleFontScale(scale: Float) = coordinator.setSubtitleFontScale(scale)

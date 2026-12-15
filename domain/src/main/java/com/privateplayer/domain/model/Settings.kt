@@ -10,11 +10,15 @@ enum class ThemeMode(@StringRes val labelRes: Int) {
     DARK(R.string.option_theme_dark),
 }
 
-/** 网格密度（媒体库 / 首页共用）。 */
-enum class GridDensity(val label: String) {
-    COMPACT("紧凑（更多列）"),
-    DEFAULT("标准"),
-    COMFORTABLE("宽松（更少列）"),
+/** 首页文件树排序方式。 */
+enum class HomeSortOption(@StringRes val labelRes: Int) {
+    NAME_ASC(R.string.option_home_sort_name_asc),
+    NAME_DESC(R.string.option_home_sort_name_desc),
+    MODIFIED_DESC(R.string.option_home_sort_modified_desc),
+    MODIFIED_ASC(R.string.option_home_sort_modified_asc),
+    SIZE_DESC(R.string.option_home_sort_size_desc),
+    SIZE_ASC(R.string.option_home_sort_size_asc),
+    PROGRESS_DESC(R.string.option_home_sort_progress_desc),
 }
 
 /** 画面比例（播放器）。 */
@@ -99,6 +103,8 @@ data class PlaybackPreferences(
     val defaultAspect: VideoAspect = VideoAspect.FIT,
     val seekStepSeconds: Int = 10,
     val longPressSpeed: Float = 2.0f,
+    /** 快进/快退与拖动优先按关键帧定位，显著减轻高码率大 GOP 视频跳转卡顿。 */
+    val fastSeekEnabled: Boolean = false,
 )
 
 /** 文本字幕显示偏好；默认保留 ASS 自带的排版，不改变位图字幕的字形。 */
@@ -127,7 +133,7 @@ data class GesturePreferences(
 /** 显示偏好。 */
 data class DisplayPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val gridDensity: GridDensity = GridDensity.DEFAULT,
+    val homeSortOption: HomeSortOption = HomeSortOption.NAME_ASC,
 )
 
 /** 导入偏好。 */

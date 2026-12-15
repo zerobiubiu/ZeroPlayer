@@ -5,6 +5,7 @@ import com.privateplayer.domain.model.MediaFileInfo
 import com.privateplayer.domain.model.OperationOutcome
 import com.privateplayer.domain.model.SubtitleFile
 import com.privateplayer.domain.repository.MediaFileLocator
+import com.privateplayer.domain.repository.SubtitleImportResult
 import com.privateplayer.domain.repository.SubtitleStore
 import java.io.File
 import javax.inject.Inject
@@ -39,6 +40,9 @@ class StorageMediaFileLocator @Inject constructor(
                 format = file.extension.lowercase(),
             )
         }
+
+    override fun prepareSubtitleForPlayback(absolutePath: String): String =
+        storage.preparePlayableSubtitle(File(absolutePath)).absolutePath
 }
 
 /** 外挂字幕的导入与删除。 */
@@ -57,23 +61,35 @@ class LocalSubtitleStore @Inject constructor(
             )
         }
 
-    override suspend fun import(mediaId: Long, uri: String): OperationOutcome {
+    override suspend fun import(mediaId: Long, uri: String): OperationOutcome =
+        when (val result = importAndLocate(mediaId, uri)) {
+            is SubtitleImportResult.Imported -> OperationOutcome.Success
+            is SubtitleImportResult.Failure -> OperationOutcome.Failure(result.message)
+        }
+
+    override suspend fun importAndLocate(mediaId: Long, uri: String): SubtitleImportResult {
         val parsed = Uri.parse(uri)
-        val info = safDocuments.query(parsed) ?: return OperationOutcome.Failure("无法读取字幕文件信息")
+        val info = safDocuments.query(parsed) ?: return SubtitleImportResult.Failure("无法读取字幕文件信息")
         val extension = storage.extensionOfMedia(info.displayName)
-            ?: return OperationOutcome.Failure("无法识别字幕格式（支持 srt / ass / ssa / vtt）")
+            ?: return SubtitleImportResult.Failure("无法识别字幕格式（支持 srt / ass / ssa / vtt / sub / lrc 等）")
         if (extension !in PrivateStorage.SUBTITLE_EXTENSIONS) {
-            return OperationOutcome.Failure("不支持的字幕格式：$extension")
+            return SubtitleImportResult.Failure("不支持的字幕格式：$extension")
         }
         return try {
-            safDocuments.openInput(parsed).use { input ->
+            val saved = safDocuments.openInput(parsed).use { input ->
                 storage.saveSubtitle(mediaId, info.displayName, input)
             }
-            OperationOutcome.Success
+            SubtitleImportResult.Imported(
+                SubtitleFile(
+                    name = saved.name,
+                    absolutePath = saved.absolutePath,
+                    format = saved.extension.lowercase(),
+                ),
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            OperationOutcome.Failure("字幕导入失败：${error.message ?: "未知错误"}")
+            SubtitleImportResult.Failure("字幕导入失败：${error.message ?: "未知错误"}")
         }
     }
 

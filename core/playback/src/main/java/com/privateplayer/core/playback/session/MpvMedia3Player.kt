@@ -1,6 +1,7 @@
 package com.privateplayer.core.playback.session
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -46,6 +47,10 @@ class MpvMedia3Player(
     private val registerSpeedRequest: (speed: Float) -> Long,
     private val applySpeedRequest: (ticket: Long, speed: Float) -> Unit,
     private val discardSpeedRequest: (ticket: Long) -> Unit,
+    private val onSeekBack: (() -> Unit)? = null,
+    private val onSeekForward: (() -> Unit)? = null,
+    private val onPlayNext: (() -> Unit)? = null,
+    private val onPlayPrevious: (() -> Unit)? = null,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     private val released = AtomicBoolean(false)
@@ -61,12 +66,33 @@ class MpvMedia3Player(
     // 1.11.1 在主线程把 getState 的返回值设为初态或立即发布；getPlaceholderState 的返回值也立即发布。
     // 有待完成操作时 invalidateState 不读取它，最后一个 Future 完成后才读，因此不在快照收集处推进基线。
     private var lastReportedState: SessionPlaybackState? = null
+    private var lastInvalidateAtMs = 0L
 
     init {
-        // Player 的状态与监听器只在主 Looper 更新。
+        // Player 的状态与监听器只在主 Looper 更新；播放中纯进度 tick 降频以减少主线程 State 重建。
         observerScope.launch {
-            combine(engine.snapshot, media) { _, _ -> Unit }.collect {
-                if (!released.get()) invalidateState()
+            combine(engine.snapshot, media) { snapshot, currentMedia ->
+                snapshot to mapSessionPlayback(snapshot, currentMedia)
+            }.collect { (snapshot, mapped) ->
+                if (released.get()) return@collect
+                val previous = lastReportedState
+                val now = SystemClock.elapsedRealtime()
+                val needsImmediate = previous == null ||
+                    mapped.media != previous.media ||
+                    mapped.playbackState != previous.playbackState ||
+                    mapped.playWhenReady != previous.playWhenReady ||
+                    mapped.isLoading != previous.isLoading ||
+                    mapped.canControl != previous.canControl ||
+                    mapped.canSeek != previous.canSeek ||
+                    mapped.durationMs != previous.durationMs ||
+                    mapped.speed != previous.speed ||
+                    mapped.volume != previous.volume ||
+                    mapped.hasPausedPositionCorrection(previous, snapshot.status) ||
+                    now - lastInvalidateAtMs >= MEDIA3_PROGRESS_INVALIDATE_INTERVAL_MS
+                if (needsImmediate) {
+                    lastInvalidateAtMs = now
+                    invalidateState()
+                }
             }
         }
     }
@@ -90,13 +116,7 @@ class MpvMedia3Player(
             cachedItem = null
         }
         return State.Builder()
-            .setAvailableCommands(
-                when {
-                    mapped.canSeek -> SEEK_COMMANDS
-                    mapped.canControl -> CONTROL_COMMANDS
-                    else -> READ_COMMANDS
-                },
-            )
+            .setAvailableCommands(availableCommandsFor(mapped))
             .setPlaylist(if (item == null) emptyList() else listOf(item))
             .setPlaybackState(mapped.playbackState)
             .setPlayWhenReady(mapped.playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
@@ -132,6 +152,26 @@ class MpvMedia3Player(
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        when (seekCommand) {
+            Player.COMMAND_SEEK_BACK -> {
+                val callback = onSeekBack ?: return Futures.immediateVoidFuture()
+                val mediaId = currentCommandMediaId() ?: return Futures.immediateVoidFuture()
+                return enqueue(mediaId, requiresSeekable = true) { callback() }
+            }
+            Player.COMMAND_SEEK_FORWARD -> {
+                val callback = onSeekForward ?: return Futures.immediateVoidFuture()
+                val mediaId = currentCommandMediaId() ?: return Futures.immediateVoidFuture()
+                return enqueue(mediaId, requiresSeekable = true) { callback() }
+            }
+            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> {
+                onPlayNext?.invoke()
+                return Futures.immediateVoidFuture()
+            }
+            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> {
+                onPlayPrevious?.invoke()
+                return Futures.immediateVoidFuture()
+            }
+        }
         if (mediaItemIndex != 0 || seekCommand != Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) {
             return Futures.immediateVoidFuture()
         }
@@ -216,7 +256,31 @@ class MpvMedia3Player(
         return result
     }
 
+    private fun availableCommandsFor(mapped: SessionPlaybackState): Player.Commands {
+        val base = when {
+            mapped.canSeek -> SEEK_COMMANDS
+            mapped.canControl -> CONTROL_COMMANDS
+            else -> READ_COMMANDS
+        }
+        if (!mapped.canControl) return base
+        val builder = Player.Commands.Builder().addAll(base)
+        if (mapped.canSeek) {
+            if (onSeekBack != null) builder.add(Player.COMMAND_SEEK_BACK)
+            if (onSeekForward != null) builder.add(Player.COMMAND_SEEK_FORWARD)
+        }
+        if (onPlayNext != null) {
+            builder.add(Player.COMMAND_SEEK_TO_NEXT)
+            builder.add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+        }
+        if (onPlayPrevious != null) {
+            builder.add(Player.COMMAND_SEEK_TO_PREVIOUS)
+            builder.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+        }
+        return builder.build()
+    }
+
     private companion object {
+        const val MEDIA3_PROGRESS_INVALIDATE_INTERVAL_MS = 500L
         val READ_COMMANDS: Player.Commands = Player.Commands.Builder()
             .addAll(
                 Player.COMMAND_GET_CURRENT_MEDIA_ITEM,

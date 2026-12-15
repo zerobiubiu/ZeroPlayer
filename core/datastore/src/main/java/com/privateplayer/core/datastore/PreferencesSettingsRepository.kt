@@ -13,7 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.privateplayer.domain.model.AppSettings
 import com.privateplayer.domain.model.DisplayPreferences
 import com.privateplayer.domain.model.GesturePreferences
-import com.privateplayer.domain.model.GridDensity
+import com.privateplayer.domain.model.HomeSortOption
 import com.privateplayer.domain.model.ImportPreferences
 import com.privateplayer.domain.model.PlaybackPreferences
 import com.privateplayer.domain.model.PlaybackProgressMode
@@ -68,6 +68,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
                     defaultAspect = prefs[Keys.DEFAULT_ASPECT].toEnum(VideoAspect.FIT),
                     seekStepSeconds = prefs[Keys.SEEK_STEP] ?: 10,
                     longPressSpeed = prefs.playbackSpeed(Keys.LONG_PRESS_SPEED, PlaybackSpeedLimits.MIN_TEMPORARY, playbackDefaults.longPressSpeed),
+                    fastSeekEnabled = prefs[Keys.FAST_SEEK] ?: false,
                 ),
                 subtitle = prefs.subtitlePreferences(),
                 gesture = GesturePreferences(
@@ -79,7 +80,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
                 ),
                 display = DisplayPreferences(
                     themeMode = prefs[Keys.THEME_MODE].toEnum(ThemeMode.SYSTEM),
-                    gridDensity = prefs[Keys.GRID_DENSITY].toEnum(GridDensity.DEFAULT),
+                    homeSortOption = prefs[Keys.HOME_SORT_OPTION].toEnum(HomeSortOption.NAME_ASC),
                 ),
                 import = ImportPreferences(
                     generateThumbnails = prefs[Keys.IMPORT_THUMBNAILS] ?: true,
@@ -124,8 +125,8 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         store.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
-    override suspend fun setGridDensity(density: GridDensity) {
-        store.edit { it[Keys.GRID_DENSITY] = density.name }
+    override suspend fun setHomeSortOption(option: HomeSortOption) {
+        store.edit { it[Keys.HOME_SORT_OPTION] = option.name }
     }
 
     override suspend fun setAutoPlayNext(enabled: Boolean) {
@@ -154,6 +155,10 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
 
     override suspend fun setLongPressSpeed(speed: Float) {
         writePlaybackSpeed(Keys.LONG_PRESS_SPEED, PlaybackSpeedLimits.MIN_TEMPORARY, speed)
+    }
+
+    override suspend fun setFastSeekEnabled(enabled: Boolean) {
+        store.edit { it[Keys.FAST_SEEK] = enabled }
     }
 
     override suspend fun setSubtitleFontScale(scale: Float) {
@@ -186,6 +191,18 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
 
     override suspend fun setSubtitleDelayStep(stepMs: Int) {
         store.edit { it[Keys.SUBTITLE_DELAY_STEP] = stepMs.boundedDelayStep() }
+    }
+
+    override suspend fun resetSubtitleAppearance() {
+        store.edit {
+            it[Keys.SUBTITLE_FONT_SCALE] = subtitleDefaults.fontSizeScale
+            it[Keys.SUBTITLE_FONT] = subtitleDefaults.font.name
+            it[Keys.SUBTITLE_FONT_STYLE] = subtitleDefaults.fontStyle.name
+            it[Keys.SUBTITLE_TEXT_COLOR] = subtitleDefaults.textColor.name
+            it[Keys.SUBTITLE_BACKGROUND] = subtitleDefaults.background.name
+            it[Keys.SUBTITLE_VERTICAL_OFFSET] = subtitleDefaults.verticalOffsetPercent
+            it[Keys.SUBTITLE_OVERRIDE_ASS] = subtitleDefaults.overrideAss
+        }
     }
 
     override suspend fun setBrightnessGesture(enabled: Boolean) {
@@ -223,8 +240,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
-        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
-        val GRID_DENSITY = stringPreferencesKey("grid_density")
+        val HOME_SORT_OPTION = stringPreferencesKey("home_sort_option")
 
         val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
         val REMEMBER_PROGRESS = booleanPreferencesKey("remember_progress")
@@ -233,6 +249,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         val DEFAULT_ASPECT = stringPreferencesKey("default_aspect")
         val SEEK_STEP = intPreferencesKey("seek_step_seconds")
         val LONG_PRESS_SPEED = floatPreferencesKey("long_press_speed")
+        val FAST_SEEK = booleanPreferencesKey("fast_seek_enabled")
 
         val SUBTITLE_FONT_SCALE = floatPreferencesKey("subtitle_font_scale")
         val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")

@@ -11,6 +11,7 @@ import com.privateplayer.domain.model.OperationOutcome
 import com.privateplayer.domain.model.SubtitleBackground
 import com.privateplayer.domain.model.SubtitleFont
 import com.privateplayer.domain.model.SubtitleFontStyle
+import com.privateplayer.domain.model.SubtitlePreferences
 import com.privateplayer.domain.model.SubtitleTextColor
 import com.privateplayer.domain.model.VideoAspect
 import com.privateplayer.domain.repository.FileTreeRepository
@@ -75,6 +76,10 @@ data class PlaybackLease(
     val registerSpeedRequest: (Float) -> Long,
     val applySpeedRequest: (Long, Float) -> Unit,
     val discardSpeedRequest: (Long) -> Unit,
+    val seekBack: () -> Unit = {},
+    val seekForward: () -> Unit = {},
+    val playNext: () -> Unit = {},
+    val playPrevious: () -> Unit = {},
 )
 
 /** 唯一协调器；服务管理实例寿命，页面只借用状态和操作。所有入口均在主线程调用。 */
@@ -201,6 +206,7 @@ class PlaybackCoordinator @Inject constructor(
             subtitleStore = subtitleStore,
             settingsRepository = settingsRepository,
             saveProgress = { progress.trySend(ProgressWork.Save(it)) },
+            saveSubtitleTrack = { id, trackId -> writeSubtitle { mediaRepository.setSelectedSubtitleTrack(id, trackId) } },
             saveSubtitleDelay = { id, delayMs -> writeSubtitle { mediaRepository.setSubtitleDelayMs(id, delayMs) } },
             awaitSubtitleWrites = ::awaitSubtitleWrites,
             scope = scope,
@@ -240,6 +246,10 @@ class PlaybackCoordinator @Inject constructor(
         registerSpeedRequest = session::registerSpeedRequest,
         applySpeedRequest = session::applySpeedRequest,
         discardSpeedRequest = session::discardSpeedRequest,
+        seekBack = { session.seekBy(-session.uiState.value.playbackPrefs.seekStepSeconds * 1_000L) },
+        seekForward = { session.seekBy(session.uiState.value.playbackPrefs.seekStepSeconds * 1_000L) },
+        playNext = session::playNext,
+        playPrevious = session::playPrevious,
     )
 
     /** 先完成已入队的旧进度，再按最新请求加载，避免重建服务时读取旧断点。 */
@@ -389,9 +399,11 @@ class PlaybackCoordinator @Inject constructor(
             true
         }
         if (!stopped) return
-        // 等待会话真正释放（active 清空）；文件操作必须在引擎放开句柄之后执行。
+        // 等待会话释放且原生引擎真正放开文件句柄后再放行文件操作。
         withTimeoutOrNull(FILE_STOP_TIMEOUT_MS) {
             while (active != null) delay(50)
+            val barrier = withContext(Dispatchers.Main.immediate) { releaseBarrier }
+            runCatching { barrier.await() }
         }
         // 清掉待装载/续播引用，避免服务重建时重新打开已失效的路径。
         withContext(Dispatchers.Main.immediate) {
@@ -493,6 +505,16 @@ class PlaybackCoordinator @Inject constructor(
     fun setAspect(aspect: VideoAspect) { active?.session?.setAspect(aspect) }
     fun selectAudioTrack(id: String?) { active?.session?.selectAudioTrack(id) }
     fun selectSubtitleTrack(id: String?) { active?.session?.selectSubtitleTrack(id) }
+    fun importExternalSubtitle(uri: String, onMessage: (String) -> Unit) {
+        active?.session?.importExternalSubtitle(uri, onMessage)
+    }
+    fun previewSubtitleStyle(preferences: SubtitlePreferences) {
+        active?.session?.previewSubtitleStyle(preferences)
+    }
+    fun resetSubtitleAppearance() = writeSubtitle { settingsRepository.resetSubtitleAppearance() }
+    fun setSleepTimer(option: SleepTimerOption, onExpired: (() -> Unit)? = null) {
+        active?.session?.setSleepTimer(option, onExpired)
+    }
     fun adjustSubtitleDelay(deltaMs: Long) { active?.session?.adjustSubtitleDelay(state.value.mediaId, deltaMs) }
     fun resetSubtitleDelay() { active?.session?.resetSubtitleDelay(state.value.mediaId) }
     fun setSubtitleFontScale(scale: Float) = writeSubtitle { settingsRepository.setSubtitleFontScale(scale) }

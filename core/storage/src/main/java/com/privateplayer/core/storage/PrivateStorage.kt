@@ -1,6 +1,7 @@
 package com.privateplayer.core.storage
 
 import android.content.Context
+import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -104,6 +105,7 @@ fun moveNoOverwrite(source: File, target: File) {
 class PrivateStorage @Inject constructor(
     @ApplicationContext context: Context,
 ) {
+    private val appContext: Context = context.applicationContext
     private val filesRoot: File = context.filesDir
     private val cacheRoot: File = context.cacheDir
     private val mediaTreeMutex = Mutex()
@@ -114,6 +116,7 @@ class PrivateStorage @Inject constructor(
     val backupsRoot: File = File(filesRoot, BACKUPS_DIR)
     val thumbnailsRoot: File = File(cacheRoot, THUMBNAILS_DIR)
     val temporaryRoot: File = File(cacheRoot, TEMPORARY_DIR)
+    val subtitleUtf8CacheRoot: File = File(cacheRoot, SUBTITLE_UTF8_CACHE_DIR)
 
     /** 串行化正式文件提交和文件树改动，避免文件与数据库路径交错。 */
     suspend fun <T> withMediaTreeLock(block: suspend () -> T): T = mediaTreeMutex.withLock { block() }
@@ -258,7 +261,7 @@ class PrivateStorage @Inject constructor(
             ?: emptyList()
     }
 
-    /** 暂存名不是字幕格式；同步完成后在同目录、同一写锁内选名并发布。 */
+    /** 暂存名不是字幕格式；同步完成后在同目录、同一写锁内选名并发布。文本字幕自动转 UTF-8 避免乱码。 */
     @Throws(IOException::class)
     suspend fun saveSubtitle(mediaId: Long, fileName: String, input: java.io.InputStream): File {
         val dir = resolveFileInMediaRoot(subtitlesRoot, mediaId.toString())
@@ -267,8 +270,15 @@ class PrivateStorage @Inject constructor(
             File.createTempFile(".subtitle-", ".part", dir)
         }
         try {
+            val ext = extensionOf(fileName)
             FileChannel.open(staged.toPath(), StandardOpenOption.WRITE).use { channel ->
-                input.copyTo(Channels.newOutputStream(channel), DEFAULT_BUFFER_SIZE)
+                if (ext != null && ext in SubtitleEncoding.TEXT_EXTENSIONS) {
+                    val raw = input.readBytes()
+                    val normalized = SubtitleEncoding.normalizeToUtf8IfNeeded(raw, ext) ?: raw
+                    Channels.newOutputStream(channel).write(normalized)
+                } else {
+                    input.copyTo(Channels.newOutputStream(channel), DEFAULT_BUFFER_SIZE)
+                }
                 channel.force(true)
             }
             return withMediaTreeLock {
@@ -282,9 +292,53 @@ class PrivateStorage @Inject constructor(
         }
     }
 
+    /**
+     * 为播放准备外挂字幕：若原文件已是 UTF-8 或非文本字幕则直接返回原文件；
+     * 若是 GBK/UTF-16/Big5 等编码则转码并缓存到 `cache/subtitles-utf8/`，不改动原文件。
+     */
+    fun preparePlayableSubtitle(source: File): File {
+        if (!source.isFile || !source.canRead()) return source
+        val ext = extensionOf(source.name) ?: return source
+        if (ext !in SubtitleEncoding.TEXT_EXTENSIONS) return source
+        if (source.length() <= 0L || source.length() > 16L * 1024 * 1024) return source
+        val raw = runCatching { source.readBytes() }.getOrNull() ?: return source
+        val normalized = SubtitleEncoding.normalizeToUtf8IfNeeded(raw, ext) ?: return source
+        return runCatching {
+            val key = "${source.absolutePath}:${source.length()}:${source.lastModified()}".hashCode().toUInt().toString(16)
+            val subDir = File(subtitleUtf8CacheRoot, key)
+            subDir.mkdirs()
+            val target = File(subDir, sanitizeFileName(source.name))
+            if (!target.isFile || target.length() != normalized.size.toLong()) {
+                val tmp = File(subDir, ".tmp-${System.nanoTime()}.part")
+                try {
+                    tmp.writeBytes(normalized)
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                } finally {
+                    Files.deleteIfExists(tmp.toPath())
+                }
+            }
+            target
+        }.getOrDefault(source)
+    }
+
     // ---------------------------------------------------------------- 统计与清理
 
-    fun freeBytes(): Long = (mediaRoot.takeIf { it.exists() } ?: filesRoot).usableSpace.coerceAtLeast(0L)
+    fun freeBytes(): Long {
+        val target = mediaRoot.takeIf { it.exists() } ?: filesRoot
+        val storageManager = appContext.getSystemService(StorageManager::class.java)
+        if (storageManager != null) {
+            val allocatable = runCatching {
+                storageManager.getAllocatableBytes(storageManager.getUuidForPath(target))
+            }.getOrNull()
+            if (allocatable != null && allocatable >= 0L) return allocatable
+        }
+        return target.usableSpace.coerceAtLeast(0L)
+    }
 
     fun directoryBytes(dir: File): Long {
         if (!Files.exists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return 0L
@@ -334,8 +388,11 @@ class PrivateStorage @Inject constructor(
         const val BACKUPS_DIR = "backups"
         const val THUMBNAILS_DIR = "thumbnails"
         const val TEMPORARY_DIR = "temporary"
+        const val SUBTITLE_UTF8_CACHE_DIR = "subtitles-utf8"
 
-        val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "ttml")
+        val SUBTITLE_EXTENSIONS = setOf(
+            "srt", "ass", "ssa", "vtt", "sub", "sbv", "lrc", "smi", "sami", "ttml", "sup", "idx",
+        )
 
         /** 流式复制缓冲区：1 MiB，兼顾吞吐与内存。 */
         const val COPY_BUFFER_SIZE = 1024 * 1024
