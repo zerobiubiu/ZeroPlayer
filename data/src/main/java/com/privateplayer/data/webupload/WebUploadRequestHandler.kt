@@ -49,6 +49,8 @@ internal class WebUploadRequestHandler(
     private val onTransfer: (WebTransferRecord) -> Unit,
 ) {
     private val journal = WebUploadJournal(storage, tasks, scheduler)
+    /** 实例级上传互斥，避免跨服务重启遗留状态或误报 409。 */
+    private val uploading = AtomicBoolean(false)
 
     fun recover() = journal.recover()
 
@@ -69,8 +71,10 @@ internal class WebUploadRequestHandler(
                 request.method == "GET" && path == "/style.css" -> asset(socket, "style.css", "text/css; charset=utf-8")
                 request.method == "GET" && path == "/api/config" ->
                     respond(socket, 200, JSONObject().put("initialPath", initialPath).toString())
-                request.method == "GET" && path == "/api/files" -> listFiles(socket, query["path"].orEmpty())
-                request.method == "GET" && path == "/api/download" -> download(socket, required(query, "path"))
+                request.method == "GET" && path == "/api/files" ->
+                    listFiles(socket, query["path"].orEmpty(), directoriesOnly = query["type"] == "directory")
+                (request.method == "GET" || request.method == "HEAD") && path == "/api/download" ->
+                    download(socket, required(query, "path"), request)
                 request.method == "POST" && path == "/api/folders" -> {
                     val entry = runBlocking { tree.createDirectory(query["path"].orEmpty(), required(query, "name")) }
                     respond(socket, 201, entryJson(entry).toString())
@@ -90,10 +94,11 @@ internal class WebUploadRequestHandler(
                     respond(socket, 200, JSONObject().put("ok", true).toString())
                 }
                 request.method == "POST" && path == "/api/uploads" -> upload(socket, input, request, query)
+                request.method == "GET" && path == "/api/uploads/batch" -> batchStatus(socket, query["ids"].orEmpty())
                 request.method == "POST" && path.startsWith("/api/uploads/") && path.endsWith("/retry") ->
                     retry(socket, path.removePrefix("/api/uploads/").removeSuffix("/retry"))
-                request.method == "GET" && path.startsWith("/api/uploads/") && path.endsWith("/download") ->
-                    downloadFailed(socket, path.removePrefix("/api/uploads/").removeSuffix("/download"))
+                (request.method == "GET" || request.method == "HEAD") && path.startsWith("/api/uploads/") && path.endsWith("/download") ->
+                    downloadFailed(socket, path.removePrefix("/api/uploads/").removeSuffix("/download"), request)
                 request.method == "GET" && path.startsWith("/api/uploads/") -> status(socket, path.removePrefix("/api/uploads/"))
                 else -> respond(socket, 404, jsonError("请求不存在"))
             }
@@ -118,11 +123,13 @@ internal class WebUploadRequestHandler(
         }
     }
 
-    private fun listFiles(socket: Socket, path: String) {
+    private fun listFiles(socket: Socket, path: String, directoriesOnly: Boolean = false) {
         val normalized = normalizedDirectory(path)
         val entries = runBlocking { tree.list(normalized) }
         val items = JSONArray()
-        entries.forEach { items.put(entryJson(it)) }
+        entries.forEach { entry ->
+            if (!directoriesOnly || entry.isDirectory) items.put(entryJson(entry))
+        }
         respond(socket, 200, JSONObject().put("path", normalized).put("entries", items).toString())
     }
 
@@ -236,12 +243,12 @@ internal class WebUploadRequestHandler(
         }
     }
 
-    /** 名称预先避让已提交文件和持久化任务；提交时仍必须原子拒绝重名。 */
+    /** 名称预先避让已提交文件和未完成任务；只读目录文件名和未完成任务，避免全列目录 lstat 与全表扫库。 */
     private fun uniqueUploadName(directory: String, name: String): String {
         val existing = runBlocking {
-            val fileNames = tree.list(directory).flatMap { listOf(it.name, it.path.substringAfterLast('/')) }
-            val taskNames = tasks.observeAll().first().asSequence()
-                .filter { it.state != ImportTaskState.COMPLETED.name }
+            val dir = tree.requireDirectory(directory)
+            val fileNames = dir.list().orEmpty().toList()
+            val taskNames = tasks.findNonTerminal().asSequence()
                 .map { it.targetFileName }
                 .filter { it.substringBeforeLast('/', "") == directory }
                 .map { it.substringAfterLast('/') }
@@ -249,6 +256,29 @@ internal class WebUploadRequestHandler(
             (fileNames + taskNames).mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
         }
         return availableUploadName(name, existing)
+    }
+
+    private fun batchStatus(socket: Socket, rawIds: String) {
+        val ids = rawIds.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(100)
+        val statuses = JSONObject()
+        runBlocking {
+            ids.forEach { id ->
+                val task = findWebTask(id)
+                if (task != null) {
+                    val failure = task.failureKind
+                    val message = taskMessage(failure, task.errorMessage)
+                    statuses.put(
+                        id,
+                        JSONObject().put("state", task.state)
+                            .put("errorMessage", message ?: JSONObject.NULL)
+                            .put("canRetry", failure?.canRetry == true)
+                            .put("bytesCopied", task.bytesCopied)
+                            .put("sizeBytes", task.sizeBytes),
+                    )
+                }
+            }
+        }
+        respond(socket, 200, JSONObject().put("tasks", statuses).toString())
     }
 
     private fun status(socket: Socket, id: String) {
@@ -296,7 +326,7 @@ internal class WebUploadRequestHandler(
     private fun taskMessage(failure: ImportErrorKind?, raw: String?): String? =
         if (failure == null) raw else failure.diagnostic(raw) ?: context.getString(failure.messageRes)
 
-    private fun downloadFailed(socket: Socket, id: String) {
+    private fun downloadFailed(socket: Socket, id: String, request: LocalHttpRequest) {
         val task = findWebTask(id)
         if (task == null) {
             respond(socket, 404, jsonError("任务不存在"))
@@ -308,7 +338,7 @@ internal class WebUploadRequestHandler(
         }
         try {
             // 打开文件后持有只读句柄；并发导入完成时解除链接不会影响已开始的下载。
-            streamFile(socket, storage.webUploadFile(id), task.displayName)
+            streamFile(socket, storage.webUploadFile(id), task.displayName, request)
         } catch (_: FileNotFoundException) {
             respond(socket, 409, jsonError("暂存文件已不可用，任务可能已完成或正在重试"))
         }
@@ -319,33 +349,63 @@ internal class WebUploadRequestHandler(
         return runBlocking { tasks.findById(id) }?.takeIf { it.isWebUpload() }
     }
 
-    private fun download(socket: Socket, path: String) {
-        val displayName = runBlocking { tree.find(path) }?.name
-        val file = runBlocking { tree.openForRead(path) }
-        streamFile(socket, file, displayName ?: file.name)
+    private fun download(socket: Socket, path: String, request: LocalHttpRequest) {
+        val (file, displayName) = runBlocking {
+            val found = tree.find(path)
+            val opened = tree.openForRead(path)
+            opened to (found?.name ?: opened.name)
+        }
+        streamFile(socket, file, displayName, request)
     }
 
-    private fun streamFile(socket: Socket, file: File, displayName: String) {
+    private fun streamFile(socket: Socket, file: File, displayName: String, request: LocalHttpRequest) {
         val input = FileInputStream(file)
         try {
-            val length = input.channel.size()
+            val totalLength = input.channel.size()
             val encodedName = URLEncoder.encode(displayName, "UTF-8").replace("+", "%20").replace("*", "%2A")
-            val headers = responseHeaders(
-                200, "application/octet-stream", length,
-                "Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''$encodedName\r\n",
-            )
+            val asciiName = asciiFallbackFileName(displayName)
+            val disposition = "Content-Disposition: attachment; filename=\"$asciiName\"; filename*=UTF-8''$encodedName\r\n" +
+                "Accept-Ranges: bytes\r\n"
+            val range = parseSingleByteRange(request.headers["range"], totalLength)
+            if (range is ParsedByteRange.Unsatisfiable) {
+                val headers = responseHeaders(416, "application/json; charset=utf-8", 0L, "Content-Range: bytes */$totalLength\r\n")
+                socket.getOutputStream().apply {
+                    write(headers.toByteArray(StandardCharsets.US_ASCII))
+                    flush()
+                }
+                return
+            }
+            val code: Int
+            val start: Long
+            val sendLength: Long
+            val extraHeaders: String
+            if (range is ParsedByteRange.Single) {
+                code = 206
+                start = range.start
+                sendLength = range.endInclusive - range.start + 1L
+                extraHeaders = "${disposition}Content-Range: bytes ${range.start}-${range.endInclusive}/$totalLength\r\n"
+            } else {
+                code = 200
+                start = 0L
+                sendLength = totalLength
+                extraHeaders = disposition
+            }
+            val headers = responseHeaders(code, "application/octet-stream", sendLength, extraHeaders)
             val output = socket.getOutputStream()
             try {
                 output.write(headers.toByteArray(StandardCharsets.US_ASCII))
-                val buffer = ByteArray(PrivateStorage.COPY_BUFFER_SIZE)
-                var remaining = length
-                while (remaining > 0L) {
-                    if (socket.isClosed) throw SocketException("服务已停止")
-                    val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                    if (count < 0) throw EOFException("下载文件已变更")
-                    if (count == 0) continue
-                    output.write(buffer, 0, count)
-                    remaining -= count
+                if (request.method != "HEAD") {
+                    if (start > 0L) input.channel.position(start)
+                    val buffer = ByteArray(PrivateStorage.COPY_BUFFER_SIZE)
+                    var remaining = sendLength
+                    while (remaining > 0L) {
+                        if (socket.isClosed) throw SocketException("服务已停止")
+                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                        if (count < 0) throw EOFException("下载文件已变更")
+                        if (count == 0) continue
+                        output.write(buffer, 0, count)
+                        remaining -= count
+                    }
                 }
                 output.flush()
             } catch (_: IOException) {
@@ -376,7 +436,6 @@ internal class WebUploadRequestHandler(
     }
 
     companion object {
-        private val uploading = AtomicBoolean(false)
         private const val PROGRESS_INTERVAL_NANOS = 200_000_000L
     }
 }

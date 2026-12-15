@@ -54,9 +54,12 @@ class WebUploadServiceController @Inject constructor(
     init {
         scope.launch {
             tasks.observeAll().collect { all ->
+                val hasTransfers = synchronized(lock) { stateMutable.value.transfers.isNotEmpty() }
+                if (!hasTransfers) return@collect
                 val byId = all.associateBy { it.id }
                 synchronized(lock) {
                     val current = stateMutable.value
+                    if (current.transfers.isEmpty()) return@synchronized
                     val updated = current.transfers.map { record ->
                         val task = byId[record.id]
                         if (task == null) {

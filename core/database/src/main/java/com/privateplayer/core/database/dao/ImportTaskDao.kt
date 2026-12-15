@@ -34,6 +34,18 @@ interface ImportTaskDao {
     @Query("SELECT * FROM import_tasks WHERE state IN ('QUEUED', 'RUNNING', 'COMMITTING') ORDER BY createdAt ASC")
     suspend fun findPending(): List<ImportTaskEntity>
 
+    @Query("SELECT * FROM import_tasks WHERE state = 'CANCELED' ORDER BY createdAt ASC")
+    suspend fun findCanceled(): List<ImportTaskEntity>
+
+    @Query("SELECT * FROM import_tasks WHERE state NOT IN ('COMPLETED', 'CANCELED') ORDER BY createdAt DESC")
+    suspend fun findNonTerminal(): List<ImportTaskEntity>
+
+    @Query("SELECT COUNT(*) FROM import_tasks WHERE id != :excludeId AND sourceUri = :sourceUri AND state NOT IN ('COMPLETED', 'CANCELED')")
+    suspend fun countOtherActiveTasksWithSourceUri(excludeId: String, sourceUri: String): Int
+
+    @Query("SELECT * FROM import_tasks WHERE state = 'COMPLETED' AND updatedAt < :cutoff")
+    suspend fun findCompletedBefore(cutoff: Long): List<ImportTaskEntity>
+
     @Query("SELECT COUNT(*) FROM import_tasks WHERE state IN ('QUEUED', 'RUNNING', 'COMMITTING')")
     suspend fun countActive(): Int
 

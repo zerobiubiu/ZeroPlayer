@@ -21,6 +21,7 @@ import com.privateplayer.data.importer.preserveCanceledImport
 import com.privateplayer.data.importer.requireUnindexedCommit
 import com.privateplayer.data.mapper.failureKind
 import com.privateplayer.data.mapper.toDomain
+import com.privateplayer.data.webupload.WebUploadJournal
 import com.privateplayer.domain.model.ImportEnqueueResult
 import com.privateplayer.domain.model.ImportTask
 import com.privateplayer.domain.model.ImportTaskState
@@ -102,17 +103,16 @@ class ImportRepositoryImpl @Inject constructor(
             val relativeDirectory = directory.relativeTo(root).invariantSeparatorsPath.let {
                 if (it == ".") "" else it
             }
-            val tasks = taskDao.observeAll().first()
+            val tasks = taskDao.findNonTerminal()
             val reservedNames = directory.listFiles()?.mapTo(HashSet()) { it.name } ?: HashSet()
-            tasks.filter { it.state != ImportTaskState.COMPLETED.name && it.state != ImportTaskState.CANCELED.name }
-                .filter { it.targetFileName.substringBeforeLast('/', "") == relativeDirectory }
+            tasks.filter { it.targetFileName.substringBeforeLast('/', "") == relativeDirectory }
                 .mapTo(reservedNames) { it.targetFileName.substringAfterLast('/') }
             var pendingBytes = 0L
             val availableBytes = (storage.freeBytes() - ImportCopier.SPACE_HEADROOM_BYTES).coerceAtLeast(0L)
 
             for ((index, rawUri) in uris.distinct().withIndex()) {
                 val taskIdForRequest = requestedId.takeIf { index == 0 }
-                val existingRequest = tasks.firstOrNull { it.id == taskIdForRequest }
+                val existingRequest = taskIdForRequest?.let { taskDao.findById(it) }
                 if (existingRequest != null) {
                     if (existingRequest.sourceUri == rawUri) accepted += existingRequest.id
                     else rejected += RejectedImport(rawUri, "导入任务标识已被其他来源使用")
@@ -251,25 +251,39 @@ class ImportRepositoryImpl @Inject constructor(
                 val changedTree = commits.discardLocalStaging(task, prepared)
                 if (changedTree) fileTree.notifyChanged()
                 taskDao.deleteById(taskId)
+                if (taskDao.countOtherActiveTasksWithSourceUri(taskId, task.sourceUri) == 0) {
+                    safDocuments.releasePersistableReadPermission(Uri.parse(task.sourceUri))
+                }
             }
         }
     }
 
     override suspend fun reconcilePendingTasks(): Unit = withContext(ioDispatcher) {
         // 进程可能在写下取消状态后退出；先补做回退，保留可重试任务。
-        taskDao.observeAll().first().filter { it.state == ImportTaskState.CANCELED.name }.forEach { task ->
+        taskDao.findCanceled().forEach { task ->
             storage.withImportTaskLock(task.id) {
                 storage.withMediaTreeLock { preserveCanceledImport(task, taskDao, mediaDao, storage) }
             }
         }
+        // 冷启动即回收上次异常终止残留的网页上传暂存（已收满则补入库，未收满则清理孤儿 .part）。
+        runCatching { WebUploadJournal(storage, taskDao, scheduler).recover() }
         taskDao.findPending().forEach { task ->
             if (!scheduler.isActive(task.id)) {
                 scheduler.schedule(task.id)
             }
         }
+        // 定期清理过期且不再有提交日志的已完成历史任务，防止 import_tasks 无限膨胀。
+        val commits = ImportCommitJournal(storage)
+        val cutoff = System.currentTimeMillis() - COMPLETED_TASK_RETENTION_MS
+        taskDao.findCompletedBefore(cutoff).forEach { completed ->
+            if (commits.read(completed) == null) {
+                taskDao.deleteById(completed.id)
+            }
+        }
     }
 
     companion object {
+        private const val COMPLETED_TASK_RETENTION_MS = 7L * 24 * 60 * 60 * 1000
         val VIDEO_EXTENSIONS = setOf(
             "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "m2ts",
             "mpg", "mpeg", "3gp", "3g2", "rmvb", "rm", "ogv", "asf", "mts", "f4v",

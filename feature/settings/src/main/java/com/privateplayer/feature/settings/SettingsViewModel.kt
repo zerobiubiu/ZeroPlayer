@@ -40,7 +40,7 @@ data class SettingsUiState(
     val engineDetail: String = "",
     val versionName: String = "",
     val messageRes: Int? = null,
-    val messageArgs: Array<Any> = emptyArray(),
+    val messageArgs: List<String> = emptyList(),
 )
 
 @HiltViewModel
@@ -80,11 +80,16 @@ class SettingsViewModel @Inject constructor(
             engineDetail = engineDetail,
             versionName = versionName,
             messageRes = messageValue?.res,
-            messageArgs = messageValue?.args.orEmpty().toTypedArray(),
+            messageArgs = messageValue?.args.orEmpty(),
         )
     }
         .flowOn(ioDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
+
+    override fun onCleared() {
+        writeQueue.close()
+        super.onCleared()
+    }
 
     fun consumeMessage() {
         message.value = null
@@ -103,6 +108,8 @@ class SettingsViewModel @Inject constructor(
     fun setSeekStep(seconds: Int) = launchSetting { settingsRepository.setSeekStepSeconds(seconds) }
 
     fun setLongPressSpeed(speed: Float) = launchSetting { settingsRepository.setLongPressSpeed(speed) }
+
+    fun setFastSeekEnabled(enabled: Boolean) = launchSetting { settingsRepository.setFastSeekEnabled(enabled) }
 
     fun setSubtitleFontScale(scale: Float) = launchSetting { settingsRepository.setSubtitleFontScale(scale) }
     fun setSubtitleFont(font: SubtitleFont) = launchSetting { settingsRepository.setSubtitleFont(font) }

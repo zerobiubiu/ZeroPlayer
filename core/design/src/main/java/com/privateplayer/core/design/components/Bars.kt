@@ -119,7 +119,11 @@ fun SectionHeader(
             .fillMaxWidth()
             .padding(horizontal = Spacing.screenHorizontal),
     ) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         if (actionLabel != null && onAction != null) {
             TextButton(onClick = onAction) {
                 Text(text = actionLabel, style = MaterialTheme.typography.labelLarge)
@@ -163,6 +167,7 @@ fun InfoRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
             .padding(horizontal = Spacing.screenHorizontal, vertical = 6.dp),
     ) {
         Text(

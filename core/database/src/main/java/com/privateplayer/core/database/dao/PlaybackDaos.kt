@@ -36,6 +36,9 @@ interface PlaybackHistoryDao {
 
     @Query("DELETE FROM playback_history WHERE mediaId = :mediaId")
     suspend fun deleteForMedia(mediaId: Long)
+
+    @Query("DELETE FROM playback_history WHERE mediaId IN (:mediaIds)")
+    suspend fun deleteForMediaIds(mediaIds: List<Long>)
 }
 
 @Dao

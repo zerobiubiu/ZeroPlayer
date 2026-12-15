@@ -56,8 +56,9 @@ class ImportCopier @Inject constructor(
             FileOutputStream(target, startOffset > 0L).use { output ->
                 val buffer = ByteArray(PrivateStorage.COPY_BUFFER_SIZE)
                 var copied = startOffset
-                var lastReported = 0L
-                var lastReportedAt = 0L
+                var lastReportedAt = System.currentTimeMillis()
+                var lastSynced = startOffset
+                var lastSyncedAt = lastReportedAt
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val read = source.read(buffer)
@@ -66,9 +67,12 @@ class ImportCopier @Inject constructor(
                     output.write(buffer, 0, read)
                     copied += read
                     val now = System.currentTimeMillis()
-                    if (copied - lastReported >= PROGRESS_BYTES_STEP || now - lastReportedAt >= PROGRESS_TIME_STEP_MS) {
+                    if (copied - lastSynced >= FSYNC_BYTES_STEP || now - lastSyncedAt >= FSYNC_TIME_STEP_MS) {
                         output.fd.sync()
-                        lastReported = copied
+                        lastSynced = copied
+                        lastSyncedAt = now
+                    }
+                    if (now - lastReportedAt >= PROGRESS_TIME_STEP_MS) {
                         lastReportedAt = now
                         onProgress(copied, totalSize)
                     }
@@ -84,7 +88,7 @@ class ImportCopier @Inject constructor(
     /** 续传前核对来源和已有暂存的全部前缀，来源变化时保留暂存并明确失败。 */
     private suspend fun verifyCopiedPrefix(source: InputStream, target: File, offset: Long) {
         if (offset <= 0L) return
-        val sourceBuffer = ByteArray(64 * 1024)
+        val sourceBuffer = ByteArray(PrivateStorage.COPY_BUFFER_SIZE)
         val existingBuffer = ByteArray(sourceBuffer.size)
         RandomAccessFile(target, "r").use { existing ->
             var remaining = offset
@@ -98,12 +102,10 @@ class ImportCopier @Inject constructor(
                     if (count > 0) read += count
                 }
                 existing.readFully(existingBuffer, 0, requested)
-                if (requested < sourceBuffer.size) {
-                    sourceBuffer.fill(0, requested)
-                    existingBuffer.fill(0, requested)
-                }
-                if (!sourceBuffer.contentEquals(existingBuffer)) {
-                    throw IOException("来源文件已变化，无法安全续传，请重新分享或重新选择")
+                for (i in 0 until requested) {
+                    if (sourceBuffer[i] != existingBuffer[i]) {
+                        throw IOException("来源文件已变化，无法安全续传，请重新分享或重新选择")
+                    }
                 }
                 remaining -= requested
             }
@@ -120,8 +122,9 @@ class ImportCopier @Inject constructor(
     }
 
     companion object {
-        private const val PROGRESS_BYTES_STEP = 8L * 1024 * 1024
-        private const val PROGRESS_TIME_STEP_MS = 250L
+        private const val FSYNC_BYTES_STEP = 64L * 1024 * 1024
+        private const val FSYNC_TIME_STEP_MS = 10_000L
+        private const val PROGRESS_TIME_STEP_MS = 500L
 
         /** 预留 256 MiB，避免把设备写满。 */
         const val SPACE_HEADROOM_BYTES = 256L * 1024 * 1024

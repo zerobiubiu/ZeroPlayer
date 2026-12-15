@@ -72,6 +72,14 @@ class SafDocuments @Inject constructor(
             true
         }.getOrDefault(false)
 
+    /** 导入完整暂存落盘或放弃任务后释放外部读授权，防止长期使用触及系统 128/512 条上限。 */
+    fun releasePersistableReadPermission(uri: Uri) {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return
+        runCatching {
+            resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     fun openInput(uri: Uri): InputStream = when (uri.scheme) {
         ContentResolver.SCHEME_CONTENT ->
             resolver.openInputStream(uri) ?: throw IOException("来源文件不可用，请重新分享或重新选择")

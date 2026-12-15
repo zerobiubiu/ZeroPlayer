@@ -26,6 +26,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.semantics.SemanticsActions
+import com.privateplayer.core.datastore.PreferencesSettingsRepository
 import com.privateplayer.core.design.components.FileAction
 import com.privateplayer.core.design.components.FileActionMenuContent
 import com.privateplayer.core.design.components.fileActionMenuGroups
@@ -117,7 +118,7 @@ class FileMenuAndDetailActionsInstrumentedTest {
         val video = File(directory, "影片.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val other = File(directory, "清单.txt").apply { writeText("清单") }
         val tree = DetailActionFileTreeRepository(video, 1L)
-        val viewModel = HomeViewModel(tree, NoOpPlaybackStopper, Dispatchers.IO)
+        val viewModel = HomeViewModel(tree, PreferencesSettingsRepository(context), NoOpPlaybackStopper, Dispatchers.IO)
         val details = AtomicReference<Long?>()
         try {
             compose.setContent {
@@ -185,7 +186,7 @@ class FileMenuAndDetailActionsInstrumentedTest {
         val original = File(dir, "原名.txt").apply { writeText("保留内容") }
         val renamed = File(dir, "新名.txt")
         val tree = DetailActionFileTreeRepository(original, 1L)
-        val model = HomeViewModel(tree, NoOpPlaybackStopper, Dispatchers.IO)
+        val model = HomeViewModel(tree, PreferencesSettingsRepository(context.applicationContext), NoOpPlaybackStopper, Dispatchers.IO)
         val exported = AtomicReference<Pair<String, String>?>()
         val shared = AtomicReference<String?>()
         try {
@@ -220,7 +221,7 @@ class FileMenuAndDetailActionsInstrumentedTest {
         val file = File(dir, "原件.txt").apply { writeText("初始") }
         val other = File(dir, "同批.txt").apply { writeText("可删除") }
         val tree = DetailActionFileTreeRepository(file, 1L)
-        val model = HomeViewModel(tree, NoOpPlaybackStopper, Dispatchers.IO)
+        val model = HomeViewModel(tree, PreferencesSettingsRepository(context.applicationContext), NoOpPlaybackStopper, Dispatchers.IO)
         fun replace(body: String) {
             val replacement = File.createTempFile("replace", null, dir).apply { writeText(body) }
             java.nio.file.Files.move(replacement.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)

@@ -7,7 +7,6 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.request.crossfade
-import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import com.privateplayer.core.common.di.ApplicationScope
 import com.privateplayer.domain.repository.ImportRepository
@@ -15,7 +14,6 @@ import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import okio.Path.Companion.toOkioPath
 
 /**
  * 应用入口。
@@ -59,12 +57,8 @@ class PrivatePlayerApplication : Application(), Configuration.Provider, Singleto
                     .maxSizePercent(context, 0.2)
                     .build()
             }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("image_cache").toOkioPath())
-                    .maxSizeBytes(128L * 1024 * 1024)
-                    .build()
-            }
+            // 缩略图本身已持久存放在 cache/thumbnails/*.jpg，关闭 Coil 磁盘缓存避免重复落盘。
+            .diskCache(null)
             .crossfade(true)
             .build()
 }

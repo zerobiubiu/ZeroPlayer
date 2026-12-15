@@ -1,5 +1,6 @@
 package com.privateplayer.feature.detail
 
+import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -9,13 +10,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,9 +38,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -50,7 +58,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
 import com.privateplayer.core.common.format.formatBytes
@@ -88,7 +96,7 @@ fun MediaDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs) }
+    val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs.toTypedArray()) }
 
     var subtitleToDelete by remember { mutableStateOf<SubtitleFile?>(null) }
     var menuEntry by remember { mutableStateOf<FileTreeEntry?>(null) }
@@ -113,15 +121,23 @@ fun MediaDetailScreen(
 
     val media = state.media
     if (state.isLoading) {
-        LoadingState(modifier = modifier.padding(top = 120.dp))
+        Scaffold(
+            modifier = modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = { AppTopBar(title = stringResource(R.string.detail_title), onBack = onBack) },
+        ) { innerPadding ->
+            LoadingState(modifier = Modifier.padding(innerPadding).padding(top = 120.dp))
+        }
         return
     }
     if (media == null) {
         return
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
             AppTopBar(
                 title = stringResource(R.string.detail_title),
                 onBack = onBack,
@@ -161,11 +177,21 @@ fun MediaDetailScreen(
                     }
                 },
             )
-            SnackbarHost(snackbarHostState)
-
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        ) {
             LazyColumn(
                 contentPadding = PaddingValues(bottom = Spacing.contentBottom),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 720.dp),
             ) {
                 item {
                     Box(
@@ -176,9 +202,11 @@ fun MediaDetailScreen(
                         MediaThumbnail(
                             thumbnailFile = state.thumbnailFile,
                             fallbackKey = media.id,
+                            progress = media.progress.takeIf { media.hasProgress },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(16f / 9f),
+                                .aspectRatio(16f / 9f)
+                                .heightIn(max = 280.dp),
                             cornerRadius = Radius.card,
                         )
                         Button(
@@ -190,15 +218,6 @@ fun MediaDetailScreen(
                             Icon(Icons.Filled.PlayArrow, contentDescription = null)
                             Spacer(Modifier.width(Spacing.sm))
                             Text(stringResource(R.string.detail_play))
-                        }
-                        if (media.hasProgress) {
-                            LinearProgressIndicator(
-                                progress = { media.progress },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(4.dp),
-                            )
                         }
                     }
                 }
@@ -279,7 +298,13 @@ fun MediaDetailScreen(
                     SectionHeader(
                         title = stringResource(R.string.detail_subtitles_header, state.subtitles.size + state.sameDirectorySubtitles.size),
                         actionLabel = stringResource(R.string.detail_subtitles_add),
-                        onAction = { subtitlePicker.launch(arrayOf("*/*")) },
+                        onAction = {
+                            try {
+                                subtitlePicker.launch(arrayOf("*/*"))
+                            } catch (_: ActivityNotFoundException) {
+                                viewModel.reportPickerUnavailable()
+                            }
+                        },
                     )
                 }
                 item {

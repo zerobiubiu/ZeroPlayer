@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.privateplayer.core.common.di.IoDispatcher
 import com.privateplayer.domain.model.ImportPreferences
 import com.privateplayer.domain.model.ImportTask
+import com.privateplayer.domain.model.ImportTaskState
 import com.privateplayer.domain.model.StorageUsage
 import com.privateplayer.domain.repository.ImportRepository
 import com.privateplayer.domain.repository.StorageRepository
@@ -21,9 +22,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -59,30 +61,42 @@ class ImportViewModel @Inject constructor(
 
     val importPreferences: StateFlow<ImportPreferences> = settingsRepository.observeSettings()
         .map { it.import }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ImportPreferences())
 
-    init {
-        viewModelScope.launch {
-            // 应用启动后补挂丢失的后台任务，保证进程被杀后的导入能继续。
-            importRepository.reconcilePendingTasks()
-        }
-    }
+    /** 仅查询系统可用空间，避免在导入进度高频刷新或打开 Wi-Fi 面板时全量遍历私有目录。 */
+    val freeBytes: StateFlow<Long> = storageRepository.observeFreeBytes()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     val uiState: StateFlow<ImportUiState> = combine(
         importRepository.observeTasks(),
-        storageRepository.observeUsage(),
         local,
-    ) { tasks, usage, localState ->
+    ) { tasks, localState ->
         ImportUiState(
             activeTasks = tasks.filter { it.state.isActive },
             finishedTasks = tasks.filter { !it.state.isActive },
-            usage = usage,
             notices = localState.notices,
             enqueuing = localState.enqueuing,
         )
     }
         .flowOn(ioDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ImportUiState())
+
+    /** 供根布局 FAB 订阅的轻量信号，避免任务字节进度变化触发根级导航重组。 */
+    val hasActionableTasks: StateFlow<Boolean> = importRepository.observeTasks()
+        .map { tasks ->
+            tasks.any { it.state.isActive || it.state == ImportTaskState.FAILED || it.canDiscardLocal }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** 供宿主 Activity 动态控制返回键保护。 */
+    val hasActiveWork: StateFlow<Boolean> = combine(
+        importRepository.observeActiveCount(),
+        local.map { it.enqueuing }.distinctUntilChanged(),
+    ) { activeCount, enqueuing -> activeCount > 0 || enqueuing }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
 
     fun startWebUpload(directory: String = "") {

@@ -56,7 +56,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.core.content.ContextCompat
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,7 +80,7 @@ fun WifiImportSheet(
     viewModel: ImportViewModel = hiltViewModel(),
 ) {
     val state by viewModel.webUploadState.collectAsStateWithLifecycle()
-    val importState by viewModel.uiState.collectAsStateWithLifecycle()
+    val freeBytes by viewModel.freeBytes.collectAsStateWithLifecycle()
     val preferences by viewModel.importPreferences.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val active = state.status == WebUploadStatus.STARTING || state.status == WebUploadStatus.RUNNING
@@ -139,7 +139,7 @@ fun WifiImportSheet(
                         WifiRiskNotice()
                     } else {
                         ServiceStatus(state.status)
-                        TransferDestination(directory, importState.usage.freeBytes)
+                        TransferDestination(directory, freeBytes)
                         WifiRiskNotice()
                         Button(onClick = {
                             if (Build.VERSION.SDK_INT >= 37 && !context.hasLocalNetworkPermission()) {
@@ -181,7 +181,7 @@ fun WifiImportSheet(
             if (active) {
                 item {
                     Column(modifier = inset, verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        TransferDestination(state.initialPath, importState.usage.freeBytes)
+                        TransferDestination(state.initialPath, freeBytes)
                         Text(
                             stringResource(R.string.wifi_usage_note),
                             style = MaterialTheme.typography.bodySmall,

@@ -19,6 +19,7 @@ internal object LocalHttpProtocol {
     private const val MAX_LINE_BYTES = 8192
     private const val MAX_HEADER_BYTES = 32768
     private const val MAX_HEADERS = 80
+    private val SINGLETON_HEADERS = setOf("content-length", "host", "content-type", "expect", "range")
 
     /** 查询参数按 application/x-www-form-urlencoded 解码，重复键一律拒绝。 */
     fun queryParameters(rawQuery: String?): Map<String, String> {
@@ -66,7 +67,7 @@ internal object LocalHttpProtocol {
 
         val parts = line().split(' ')
         if (parts.size != 3 || parts[2] !in setOf("HTTP/1.1", "HTTP/1.0") ||
-            parts[0] !in setOf("GET", "POST") || !parts[1].startsWith('/')) {
+            parts[0] !in setOf("GET", "HEAD", "POST") || !parts[1].startsWith('/')) {
             throw BadHttpRequest("不支持的请求格式")
         }
         val headers = mutableMapOf<String, String>()
@@ -79,8 +80,15 @@ internal object LocalHttpProtocol {
             if (separator <= 0) throw BadHttpRequest("请求头格式无效")
             val name = header.substring(0, separator).trim().lowercase(Locale.ROOT)
             val value = header.substring(separator + 1).trim()
-            if (name.isEmpty() || headers.put(name, value) != null) {
-                throw BadHttpRequest("请求头重复或无效")
+            if (name.isEmpty()) throw BadHttpRequest("请求头无效")
+            val existing = headers[name]
+            if (existing != null) {
+                if (name in SINGLETON_HEADERS) {
+                    throw BadHttpRequest("请求头重复或无效")
+                }
+                headers[name] = "$existing, $value"
+            } else {
+                headers[name] = value
             }
         }
         if (headers.containsKey("transfer-encoding")) {

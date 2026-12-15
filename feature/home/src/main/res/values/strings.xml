@@ -10,6 +10,16 @@
     <string name="home_loading">正在读取文件夹…</string>
     <string name="home_empty_title">此文件夹为空</string>
     <string name="home_file_row_format">文件 · %1$s</string>
+    <string name="home_video_row_duration_size">%1$s · %2$s</string>
+    <string name="home_video_progress_percent">%1$d%%</string>
+    <string name="home_video_progress_description">已观看 %1$d%%</string>
+    <string name="home_sort">排序</string>
+    <string name="home_search">搜索</string>
+    <string name="home_search_hint">搜索当前文件夹…</string>
+    <string name="home_search_clear">清空搜索</string>
+    <string name="home_search_close">关闭搜索</string>
+    <string name="home_search_empty">没有找到匹配的项目</string>
+    <string name="home_deselect_all">取消全选</string>
     <string name="home_row_open_folder">打开文件夹</string>
     <string name="home_row_play_video">播放视频</string>
     <string name="home_row_open_file">查看可用操作提示</string>

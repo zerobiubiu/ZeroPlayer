@@ -1,10 +1,14 @@
 package com.privateplayer.media.playback
 
+import android.content.Context
+import coil3.SingletonImageLoader
+import com.privateplayer.domain.repository.ImageMemoryCacheCleaner
 import com.privateplayer.domain.usecase.PlaybackStopper
 import com.privateplayer.feature.player.PlaybackCoordinator
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,4 +31,11 @@ object PlaybackStopperModule {
     @Provides
     @Singleton
     fun providePlaybackStopper(stopper: CoordinatorPlaybackStopper): PlaybackStopper = stopper
+
+    @Provides
+    @Singleton
+    fun provideImageMemoryCacheCleaner(@ApplicationContext context: Context): ImageMemoryCacheCleaner =
+        ImageMemoryCacheCleaner {
+            SingletonImageLoader.get(context).memoryCache?.clear()
+        }
 }

@@ -22,6 +22,7 @@ import com.privateplayer.core.database.entity.MediaEntity
 import com.privateplayer.core.storage.ImportCopier
 import com.privateplayer.core.storage.MediaProbe
 import com.privateplayer.core.storage.PrivateStorage
+import com.privateplayer.core.storage.SafDocuments
 import com.privateplayer.data.mapper.failureKind
 import com.privateplayer.data.repository.ImportRepositoryImpl
 import com.privateplayer.domain.model.ImportTaskState
@@ -37,6 +38,8 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 
@@ -58,14 +61,19 @@ class ImportWorker @AssistedInject constructor(
     private val fileTree: FileTreeRepository,
     private val copier: ImportCopier,
     private val probe: MediaProbe,
+    private val safDocuments: SafDocuments,
     private val settingsRepository: SettingsRepository,
 ) : CoroutineWorker(appContext, params) {
 
     private var lastForegroundUpdateAt = 0L
+    private var foregroundAllowed = true
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
-        storage.withImportTaskLock(taskId) { importTask(taskId) }
+        // 限制多选大文件并发度为 2，防止随机磁盘 IO 与原生解码内存峰值叠加。
+        importConcurrencyLimiter.withPermit {
+            storage.withImportTaskLock(taskId) { importTask(taskId) }
+        }
     }
 
     private suspend fun importTask(taskId: String): Result {
@@ -89,7 +97,7 @@ class ImportWorker @AssistedInject constructor(
 
         var tempFile: java.io.File? = null
         try {
-            setForeground(progressForeground(task.displayName, 0f, indeterminate = true))
+            safeSetForeground(taskId, task.displayName, 0f, indeterminate = true)
             val targetPath = task.targetFileName
             require(targetPath.isNotEmpty()) { "目标文件名无效" }
             storage.resolveMediaFile(targetPath)
@@ -130,7 +138,7 @@ class ImportWorker @AssistedInject constructor(
                     val now = System.currentTimeMillis()
                     if (now - lastForegroundUpdateAt >= FOREGROUND_UPDATE_INTERVAL_MS) {
                         lastForegroundUpdateAt = now
-                        setForeground(progressForeground(task.displayName, ratio?.coerceIn(0f, 1f) ?: 0f, ratio == null))
+                        safeSetForeground(taskId, task.displayName, ratio?.coerceIn(0f, 1f) ?: 0f, ratio == null)
                     }
                 }
             }
@@ -139,27 +147,31 @@ class ImportWorker @AssistedInject constructor(
                 throw IOException("复制大小不一致：期望 $expectedSize，实际 $copied")
             }
             if (prepared == null && readySize == null) markImportReady(staged, copied)
+            if (!task.isWebUpload() && taskDao.countOtherActiveTasksWithSourceUri(taskId, task.sourceUri) == 0) {
+                safDocuments.releasePersistableReadPermission(Uri.parse(task.sourceUri))
+            }
 
             val isVideo = ImportRepositoryImpl.isVideo(name, task.mimeType)
             val settings = settingsRepository.observeSettings().first()
             val fingerprint = if (isVideo) probe.fingerprint(content) else null
+            var thumbnailPath: String? = null
             val metadata = if (isVideo) {
+                val thumbCandidate = if (settings.import.generateThumbnails && fingerprint != null) {
+                    storage.thumbnailRelativePath(fingerprint.substringAfter(':').take(32))
+                } else null
                 try {
-                    probe.probe(content, task.mimeType)
+                    val result = probe.probeWithThumbnail(
+                        file = content,
+                        declaredMimeType = task.mimeType,
+                        thumbnailOutput = thumbCandidate?.let { storage.absoluteCacheFile(it) },
+                    )
+                    if (result.thumbnailGenerated) thumbnailPath = thumbCandidate
+                    result.metadata
                 } catch (_: Exception) {
                     // 平台无法识别并不代表 libmpv 不能播放，保留文件及未知元数据。
                     MediaProbe.ProbedMetadata(0L, 0, 0, null, null, null, 0, 0, task.mimeType)
                 }
             } else null
-
-            var thumbnailPath: String? = null
-            if (isVideo && settings.import.generateThumbnails && fingerprint != null) {
-                val candidate = storage.thumbnailRelativePath(fingerprint.substringAfter(':').take(32))
-                val generated = runCatching {
-                    probe.generateThumbnail(content, storage.absoluteCacheFile(candidate))
-                }.getOrDefault(false)
-                if (generated) thumbnailPath = candidate
-            }
 
             storage.withMediaTreeLock {
                 // requireDirectory 会恢复文件树日志，此处只重验目录，不能在锁内再次调用仓库。
@@ -274,7 +286,17 @@ class ImportWorker @AssistedInject constructor(
         if (state != ImportTaskState.RUNNING.name) throw ImportCanceledException()
     }
 
-    private fun progressForeground(title: String, progress: Float, indeterminate: Boolean): ForegroundInfo {
+    /** Android 12+ 后台调度触发 setForeground 受限时自动降级为后台执行，避免误判导入失败。 */
+    private suspend fun safeSetForeground(taskId: String, title: String, progress: Float, indeterminate: Boolean) {
+        if (!foregroundAllowed) return
+        try {
+            setForeground(progressForeground(taskId, title, progress, indeterminate))
+        } catch (_: IllegalStateException) {
+            foregroundAllowed = false
+        }
+    }
+
+    private fun progressForeground(taskId: String, title: String, progress: Float, indeterminate: Boolean): ForegroundInfo {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager?.createNotificationChannel(
@@ -308,10 +330,11 @@ class ImportWorker @AssistedInject constructor(
             .apply { pendingIntent?.let { setContentIntent(it) } }
             .build()
 
+        val notificationId = NOTIFICATION_ID + ((taskId.hashCode() and Int.MAX_VALUE) % NOTIFICATION_SLOTS)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(NOTIFICATION_ID, notification)
+            ForegroundInfo(notificationId, notification)
         }
     }
 
@@ -323,7 +346,9 @@ class ImportWorker @AssistedInject constructor(
         const val TAG = "import"
         private const val CHANNEL_ID = "import_progress"
         private const val NOTIFICATION_ID = 4211
+        private const val NOTIFICATION_SLOTS = 64
         private const val MAX_AUTO_RETRY = 2
         private const val FOREGROUND_UPDATE_INTERVAL_MS = 800L
+        private val importConcurrencyLimiter = Semaphore(2)
     }
 }

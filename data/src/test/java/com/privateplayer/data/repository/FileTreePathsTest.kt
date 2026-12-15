@@ -117,9 +117,23 @@ class FileTreePathsTest {
         assertTrue(isMatchingSubtitle("电影.mkv", "电影.zh-Hans-CN.ASS"))
         assertTrue(isMatchingSubtitle("电影.mkv", "电影_en.ssa"))
         assertTrue(isMatchingSubtitle("电影.mkv", "电影.简体.vtt"))
+        assertTrue(isMatchingSubtitle("电影.mkv", "电影.简英.srt"))
+        assertTrue(isMatchingSubtitle("电影.mkv", "电影.双语.ass"))
+        assertTrue(isMatchingSubtitle("电影.mkv", "电影.chs&eng.srt"))
         assertFalse(isMatchingSubtitle("电影.mkv", "电影续集.srt"))
         assertFalse(isMatchingSubtitle("电影.mkv", "电影.trailer.srt"))
         assertFalse(isMatchingSubtitle("电影.mkv", "电影.zh.txt"))
+    }
+
+    @Test
+    fun `前缀索引上界精准界定目录子树`() {
+        val prefix = "media/电影/"
+        val end = prefixEndOf(prefix)
+        assertEquals("media/电影0", end)
+        assertTrue("media/电影/a.mp4" >= prefix && "media/电影/a.mp4" < end)
+        assertFalse("media/电影" >= prefix && "media/电影" < end)
+        assertFalse("media/电影-2/a.mp4" >= prefix && "media/电影-2/a.mp4" < end)
+        assertFalse("media/电影0/a.mp4" >= prefix && "media/电影0/a.mp4" < end)
     }
 
     @Test

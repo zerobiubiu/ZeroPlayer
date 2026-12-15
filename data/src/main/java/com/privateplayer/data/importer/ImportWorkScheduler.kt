@@ -36,14 +36,9 @@ class WorkManagerImportScheduler @Inject constructor(
 ) : ImportWorkScheduler {
 
     override fun schedule(taskId: String) {
+        // 用户显式触发的导入、外部打开与 Wi-Fi 入库不加低电量约束，避免电量 <=15% 时静默卡死在 QUEUED。
         val request = OneTimeWorkRequestBuilder<ImportWorker>()
             .setInputData(workDataOf(ImportWorker.KEY_TASK_ID to taskId))
-            .setConstraints(
-                Constraints.Builder()
-                    // 电量过低时暂停复制，避免在关键场景下把设备耗到关机。
-                    .setRequiresBatteryNotLow(true)
-                    .build(),
-            )
             .addTag(ImportWorker.TAG)
             .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
             .build()

@@ -1,6 +1,6 @@
 package com.privateplayer.media
-import android.content.Context
 
+import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,8 +15,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -40,14 +40,30 @@ class ExternalIntentViewModel @Inject constructor(
     val tasks: StateFlow<List<ImportTask>> = importRepository.observeTasks()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** 供宿主 Activity 动态切换返回键保护，空闲时保留系统预测性返回手势。 */
+    val mustKeepActivityFlow: StateFlow<Boolean> = combine(
+        enqueuingCount,
+        acceptedAwaitingObservation,
+        tasks,
+    ) { enqueuing, pending, currentTasks ->
+        enqueuing > 0 || pending.isNotEmpty() || currentTasks.any { it.state.isActive }
+    }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     /** 临时 URI 授权依赖接收 Activity 的生命周期，复制结束前不主动结束 Activity。 */
-    fun mustKeepActivity(): Boolean = enqueuingCount.value > 0 ||
-        acceptedAwaitingObservation.value.isNotEmpty() || tasks.value.any { it.state.isActive }
+    fun mustKeepActivity(): Boolean = mustKeepActivityFlow.value
 
     init {
-        val saved = openStore.read()
-        if (saved.readyMediaId != null) savedState[KEY_READY_MEDIA] = saved.readyMediaId
-        if (saved.taskId != null) savedState[KEY_OPEN_TASK] = saved.taskId
+        viewModelScope.launch {
+            val saved = runCatching { openStore.read() }.getOrNull() ?: return@launch
+            if (saved.readyMediaId != null && savedState.get<Long?>(KEY_READY_MEDIA) == null) {
+                savedState[KEY_READY_MEDIA] = saved.readyMediaId
+            }
+            if (saved.taskId != null && savedState.get<String?>(KEY_OPEN_TASK) == null) {
+                savedState[KEY_OPEN_TASK] = saved.taskId
+            }
+        }
         viewModelScope.launch {
             combine(tasks, acceptedAwaitingObservation) { current, pending ->
                 pending - current.filter { !it.state.isActive }.map { it.id }.toSet()
@@ -76,14 +92,14 @@ class ExternalIntentViewModel @Inject constructor(
 
     /** 恢复可能在写入任务之前被中断的外部打开；已有任务绝不重复创建。 */
     fun restorePending() {
-        val saved = openStore.read()
-        val taskId = saved.taskId ?: return
-        val uri = saved.uri ?: return
-        savedState[KEY_SHOW_IMPORTS] = true
         val request = ++latestRequest
         enqueuingCount.value += 1
         viewModelScope.launch {
             try {
+                val saved = openStore.read()
+                val taskId = saved.taskId ?: return@launch
+                val uri = saved.uri ?: return@launch
+                savedState[KEY_SHOW_IMPORTS] = true
                 if (importRepository.observeTasks().first().any { it.id == taskId }) return@launch
                 val result = importRepository.enqueueExternal(listOf(uri), saved.mimeType, true, taskId)
                 if (request != latestRequest) return@launch
@@ -107,25 +123,25 @@ class ExternalIntentViewModel @Inject constructor(
             return
         }
         val uri = uris.first()
-        val previous = openStore.read()
-        if (openForPlayback && previous.uri == uri && previous.readyMediaId != null) {
-            savedState[KEY_READY_MEDIA] = previous.readyMediaId
-            return
-        }
-        val requestTaskId = if (openForPlayback) {
-            previous.taskId?.takeIf { previous.uri == uri } ?: UUID.randomUUID().toString()
-        } else null
-        try {
-            if (requestTaskId != null) openStore.pending(requestTaskId, uri, mimeType) else openStore.clear()
-        } catch (error: Exception) {
-            messages.value = listOf(error.message ?: context.getString(R.string.app_external_save_request_failed))
-            return
-        }
-        savedState.set<Long?>(KEY_READY_MEDIA, null)
-        savedState[KEY_OPEN_TASK] = requestTaskId
         enqueuingCount.value += 1
         viewModelScope.launch {
             try {
+                val previous = openStore.read()
+                if (openForPlayback && previous.uri == uri && previous.readyMediaId != null) {
+                    savedState[KEY_READY_MEDIA] = previous.readyMediaId
+                    return@launch
+                }
+                val requestTaskId = if (openForPlayback) {
+                    previous.taskId?.takeIf { previous.uri == uri } ?: UUID.randomUUID().toString()
+                } else null
+                try {
+                    if (requestTaskId != null) openStore.pending(requestTaskId, uri, mimeType) else openStore.clear()
+                } catch (error: Exception) {
+                    messages.value = listOf(error.message ?: context.getString(R.string.app_external_save_request_failed))
+                    return@launch
+                }
+                savedState.set<Long?>(KEY_READY_MEDIA, null)
+                savedState[KEY_OPEN_TASK] = requestTaskId
                 val result = importRepository.enqueueExternal(uris, mimeType, openForPlayback, requestTaskId)
                 acceptedAwaitingObservation.value = acceptedAwaitingObservation.value + result.acceptedTaskIds
                 if (request == latestRequest) {
@@ -142,7 +158,7 @@ class ExternalIntentViewModel @Inject constructor(
         }
     }
 
-    private fun acceptResult(ids: List<String>, uri: String, mimeType: String?, openForPlayback: Boolean) {
+    private suspend fun acceptResult(ids: List<String>, uri: String, mimeType: String?, openForPlayback: Boolean) {
         if (!openForPlayback) return
         val persisted = openStore.read()
         if (persisted.uri == uri && persisted.readyMediaId != null) return
@@ -159,8 +175,8 @@ class ExternalIntentViewModel @Inject constructor(
 
     fun forgetTask(taskId: String) {
         if (pendingOpenTask.value == taskId) {
-            runCatching { openStore.clear() }
             savedState.set<String?>(KEY_OPEN_TASK, null)
+            viewModelScope.launch { runCatching { openStore.clear() } }
         }
     }
 
@@ -170,8 +186,8 @@ class ExternalIntentViewModel @Inject constructor(
         messages.value = emptyList()
     }
     fun consumeReadyMedia() {
-        runCatching { openStore.clear() }
         savedState.set<Long?>(KEY_READY_MEDIA, null)
+        viewModelScope.launch { runCatching { openStore.clear() } }
     }
 
     private companion object {

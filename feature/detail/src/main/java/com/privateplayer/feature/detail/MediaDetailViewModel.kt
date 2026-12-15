@@ -58,7 +58,7 @@ data class MediaDetailUiState(
     val sameDirectorySubtitles: List<SubtitleFile> = emptyList(),
     @StringRes val sameDirectorySubtitleErrorRes: Int? = null,
     val messageRes: Int? = null,
-    val messageArgs: Array<Any> = emptyArray(),
+    val messageArgs: List<String> = emptyList(),
     val showFileInfo: Boolean = false,
     /** 文件操作进行中：禁用更多菜单，避免并发操作同一文件。 */
     val isWorking: Boolean = false,
@@ -93,10 +93,24 @@ class MediaDetailViewModel @Inject constructor(
         @StringRes val errorRes: Int? = null,
     )
 
+    private data class MediaFileSnapshot(
+        val thumbnailFile: File? = null,
+        val fileInfo: MediaFileInfo? = null,
+    )
+
     private val local = MutableStateFlow(Local())
     private val subtitleMutex = Mutex()
 
     private val mediaFlow = mediaRepository.observeById(mediaId)
+    private val mediaFileSnapshotFlow = mediaFlow
+        .map { it?.thumbnailPath to it?.relativePath }
+        .distinctUntilChanged()
+        .map { (thumbnailPath, relativePath) ->
+            MediaFileSnapshot(
+                thumbnailFile = fileLocator.thumbnailFile(thumbnailPath),
+                fileInfo = relativePath?.let { fileLocator.mediaFile(it) },
+            )
+        }
     private val sameDirectorySubtitlesFlow = mediaFlow
         .map { it?.relativePath }
         .distinctUntilChanged()
@@ -105,10 +119,10 @@ class MediaDetailViewModel @Inject constructor(
                 flowOf(SameDirectorySubtitles())
             } else {
                 val treePath = mediaPath.removePrefix("media/")
-                val parent = treePath.substringBeforeLast('/', "")
-                fileTreeRepository.observeDirectory(parent)
-                    .map { entries ->
-                        val entry = entries.firstOrNull { it.path == treePath && !it.isDirectory && it.mediaId == mediaId }
+                fileTreeRepository.observeChanges()
+                    .map {
+                        val entry = fileTreeRepository.find(treePath)
+                            ?.takeIf { !it.isDirectory && it.mediaId == mediaId }
                         try {
                             val subtitles = fileTreeRepository.matchingSubtitles(treePath).map { path ->
                                 val file = File(path)
@@ -117,7 +131,7 @@ class MediaDetailViewModel @Inject constructor(
                             SameDirectorySubtitles(mediaPath = mediaPath, fileEntry = entry, subtitles = subtitles)
                         } catch (error: CancellationException) {
                             throw error
-                        } catch (error: Exception) {
+                        } catch (_: Exception) {
                             SameDirectorySubtitles(mediaPath = mediaPath, fileEntry = entry, errorRes = R.string.detail_same_dir_subtitle_error)
                         }
                     }
@@ -133,21 +147,22 @@ class MediaDetailViewModel @Inject constructor(
 
     val uiState: StateFlow<MediaDetailUiState> = combine(
         mediaFlow,
+        mediaFileSnapshotFlow,
         sameDirectorySubtitlesFlow,
         local,
-    ) { media, sameDirectorySubtitles, localState ->
+    ) { media, fileSnapshot, sameDirectorySubtitles, localState ->
         val matches = sameDirectorySubtitles.takeIf { it.mediaPath == media?.relativePath }
         MediaDetailUiState(
             isLoading = false,
             media = media,
             fileEntry = matches?.fileEntry,
-            thumbnailFile = fileLocator.thumbnailFile(media?.thumbnailPath),
-            fileInfo = media?.let { fileLocator.mediaFile(it.relativePath) },
+            thumbnailFile = fileSnapshot.thumbnailFile,
+            fileInfo = fileSnapshot.fileInfo,
             subtitles = localState.subtitles,
             sameDirectorySubtitles = matches?.subtitles.orEmpty(),
             sameDirectorySubtitleErrorRes = matches?.errorRes,
             messageRes = localState.message?.res,
-            messageArgs = localState.message?.args.orEmpty().toTypedArray(),
+            messageArgs = localState.message?.args.orEmpty(),
             showFileInfo = localState.showFileInfo,
             isWorking = localState.isWorking,
         )
@@ -157,6 +172,10 @@ class MediaDetailViewModel @Inject constructor(
 
     fun consumeMessage() {
         local.update { it.copy(message = null) }
+    }
+
+    fun reportPickerUnavailable() {
+        local.update { it.copy(message = DetailMessage(R.string.detail_picker_unavailable)) }
     }
 
     fun setShowFileInfo(show: Boolean) {

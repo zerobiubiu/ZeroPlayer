@@ -28,6 +28,8 @@
     <string name="settings_playback_behavior">播放行为</string>
     <string name="settings_playback_params">播放参数</string>
     <string name="settings_auto_play_next">自动播放下一个视频</string>
+    <string name="settings_fast_seek">快速关键帧跳转</string>
+    <string name="settings_fast_seek_desc">快进快退优先定位到关键帧，减轻高码率视频跳转卡顿。</string>
     <string name="settings_progress_mode">播放进度</string>
     <string name="settings_default_speed">默认倍速</string>
     <string name="settings_default_aspect">默认画面比例</string>

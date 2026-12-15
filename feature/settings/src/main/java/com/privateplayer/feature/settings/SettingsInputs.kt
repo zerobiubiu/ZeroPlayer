@@ -90,20 +90,19 @@ internal fun NumericSettingRow(
     maximum: Double,
     rangeLabel: String,
     integerOnly: Boolean,
+    enabled: Boolean = true,
     onCommit: (Double) -> Unit,
 ) {
     var editing by remember { mutableStateOf(false) }
-    var lastCommitted by remember(title) { mutableStateOf<Double?>(null) }
     val currentInitial by rememberUpdatedState(initialValue)
     val currentOnCommit by rememberUpdatedState(onCommit)
     val savedValue = remember(currentInitial, minimum, maximum, integerOnly) {
         parseSettingNumber(currentInitial, minimum, maximum, integerOnly)
     }
 
-    /** 写入合法值；与已保存值或上次写入值相同时跳过，避免重复落盘。 */
+    /** 写入合法值；只与已落库的 savedValue 比较去重，避免异步落盘失败后无法重试同一目标值。 */
     fun commit(value: Double) {
-        if (value == savedValue || value == lastCommitted) return
-        lastCommitted = value
+        if (value == savedValue) return
         currentOnCommit(value)
     }
 
@@ -112,10 +111,11 @@ internal fun NumericSettingRow(
         value = "$initialValue $unit",
         icon = Icons.Outlined.Edit,
         actionLabel = stringResource(R.string.settings_numeric_edit_value, title),
+        enabled = enabled,
         onClick = { editing = true },
     )
 
-    if (editing) {
+    if (editing && enabled) {
         NumericEditDialog(
             title = title,
             initialValue = initialValue,
@@ -125,7 +125,7 @@ internal fun NumericSettingRow(
             rangeLabel = rangeLabel,
             integerOnly = integerOnly,
             savedValue = savedValue,
-            lastCommitted = lastCommitted,
+            lastCommitted = null,
             onCommit = ::commit,
             onDismiss = { editing = false },
         )

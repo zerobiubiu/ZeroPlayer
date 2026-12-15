@@ -15,9 +15,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.privateplayer.feature.importer.ImportViewModel
 import com.privateplayer.feature.player.PlayerVolumeKeyHost
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * 单 Activity 宿主。
@@ -32,6 +39,7 @@ class MainActivity : ComponentActivity(), PlayerVolumeKeyHost {
     private val fileTransfers: FileTransferViewModel by viewModels()
     private val imports: ImportViewModel by viewModels()
     private var playerVolumeKeyHandler: ((KeyEvent) -> Boolean)? = null
+    private var notificationPermissionPrompted = false
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -42,29 +50,40 @@ class MainActivity : ComponentActivity(), PlayerVolumeKeyHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+        // 仅在有活跃导入/导出时拦截返回，空闲时释放回调以保留 Android 14+ 预测性返回手势。
+        val transferBackGuard = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
-                if (externalIntents.mustKeepActivity() || fileTransfers.state.value.exporting ||
-                    imports.uiState.value.enqueuing || imports.uiState.value.activeTasks.isNotEmpty()
-                ) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        R.string.app_transfer_busy_toast,
-                        Toast.LENGTH_LONG,
-                    ).show()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                    isEnabled = true
-                }
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.app_transfer_busy_toast,
+                    Toast.LENGTH_LONG,
+                ).show()
             }
-        })
-        requestNotificationPermissionIfNeeded()
+        }
+        onBackPressedDispatcher.addCallback(this, transferBackGuard)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                combine(
+                    externalIntents.mustKeepActivityFlow,
+                    fileTransfers.state.map { it.exporting }.distinctUntilChanged(),
+                    imports.hasActiveWork,
+                ) { externalBusy, exporting, importBusy ->
+                    externalBusy || exporting || importBusy
+                }
+                    .distinctUntilChanged()
+                    .collect { busy -> transferBackGuard.isEnabled = busy }
+            }
+        }
         val externalAction = intent?.action in setOf(Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
         if (savedInstanceState == null && externalAction) receiveExternalIntent(intent)
         else externalIntents.restorePending()
         setContent {
-            PrivatePlayerRoot(externalIntents, fileTransfers, imports)
+            PrivatePlayerRoot(
+                externalIntents = externalIntents,
+                fileTransfers = fileTransfers,
+                imports = imports,
+                onRequestNotificationPermission = ::requestNotificationPermissionIfNeeded,
+            )
         }
     }
 
@@ -95,6 +114,7 @@ class MainActivity : ComponentActivity(), PlayerVolumeKeyHost {
     private fun receiveExternalIntent(intent: Intent?) {
         val action = intent?.action ?: return
         if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        requestNotificationPermissionIfNeeded()
         val uris = mutableListOf<Uri>()
         if (action == Intent.ACTION_VIEW) intent.data?.let(uris::add)
         if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
@@ -114,13 +134,15 @@ class MainActivity : ComponentActivity(), PlayerVolumeKeyHost {
         externalIntents.receive(distinct.map(Uri::toString), intent.type, action == Intent.ACTION_VIEW)
     }
 
+    /** 仅在用户实际触发导入或无线传输时按需请求通知权限，冷启动不打断首屏。 */
     private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || notificationPermissionPrompted) return
         val granted = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.POST_NOTIFICATIONS,
         ) == PackageManager.PERMISSION_GRANTED
         if (!granted) {
+            notificationPermissionPrompted = true
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }

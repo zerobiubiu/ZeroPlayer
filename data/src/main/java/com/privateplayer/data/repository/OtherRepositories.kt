@@ -29,6 +29,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import com.privateplayer.domain.repository.ImageMemoryCacheCleaner
 import com.privateplayer.domain.repository.PlaylistRepository
 import com.privateplayer.domain.repository.StorageRepository
 import javax.inject.Inject
@@ -37,6 +38,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -215,16 +217,22 @@ class StorageRepositoryImpl @Inject constructor(
     private val fileTreeRepository: FileTreeRepository,
     private val storage: PrivateStorage,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val imageMemoryCacheCleaner: ImageMemoryCacheCleaner = ImageMemoryCacheCleaner {},
 ) : StorageRepository {
     private val refresh = MutableStateFlow(0L)
 
 
     override fun observeUsage(): Flow<StorageUsage> =
-        combine(mediaDao.observeTotalCount().distinctUntilChanged(), fileTreeRepository.observeChanges(), refresh) { count, _, _ ->
+        combine(
+            mediaDao.observeTotalCount().distinctUntilChanged(),
+            fileTreeRepository.observeChanges().conflate(),
+            refresh,
+        ) { count, _, _ ->
             // 首次进入设置页时目录可能尚未创建，先补齐布局再统计。
+            // 展示用容量统计不持有全局文件树互斥锁，避免与文件读写和导入提交争锁（directoryBytes 已忽略并发消失条目）。
             storage.ensureLayout()
             fileTreeRepository.requireDirectory("")
-            val mediaBytes = storage.withMediaTreeLock { storage.directoryBytes(storage.mediaRoot) }
+            val mediaBytes = storage.directoryBytes(storage.mediaRoot)
             StorageUsage(
                 mediaBytes = mediaBytes,
                 thumbnailBytes = storage.directoryBytes(storage.thumbnailsRoot),
@@ -232,11 +240,18 @@ class StorageRepositoryImpl @Inject constructor(
                 freeBytes = storage.freeBytes(),
                 mediaCount = count,
             )
-        }.flowOn(ioDispatcher)
+        }.conflate().flowOn(ioDispatcher)
+
+    override fun observeFreeBytes(): Flow<Long> =
+        combine(fileTreeRepository.observeChanges().conflate(), refresh) { _, _ ->
+            storage.freeBytes()
+        }.distinctUntilChanged().flowOn(ioDispatcher)
 
     override suspend fun clearThumbnailCache(): OperationOutcome = withContext(ioDispatcher) {
         val result = try {
             storage.clearDirectory(storage.thumbnailsRoot)
+            storage.clearDirectory(storage.subtitleUtf8CacheRoot)
+            runCatching { imageMemoryCacheCleaner.clear() }
             OperationOutcome.Success
         } catch (_: IOException) {
             OperationOutcome.Failure("部分缩略图缓存无法清理")
@@ -251,8 +266,7 @@ class StorageRepositoryImpl @Inject constructor(
         if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
             return@withContext OperationOutcome.Failure("临时目录不可用")
         }
-        val protected = importTaskDao.observeAll().first().asSequence()
-            .filter { it.state != ImportTaskState.COMPLETED.name && it.state != ImportTaskState.CANCELED.name }
+        val protected = importTaskDao.findNonTerminal().asSequence()
             .filter { it.tempRelativePath.startsWith("${PrivateStorage.TEMPORARY_DIR}/") }
             .map { storage.absoluteCacheFile(it.tempRelativePath).toPath().toAbsolutePath().normalize() }
             .filter { it.startsWith(root) }

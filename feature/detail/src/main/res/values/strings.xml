@@ -31,7 +31,8 @@
     <string name="detail_resolution_dimensions">%1$d×%2$d</string>
     <string name="detail_subtitles_header">外挂字幕（%1$d）</string>
     <string name="detail_subtitles_add">添加</string>
-    <string name="detail_subtitles_empty">自动匹配同目录同名字幕，支持 SRT、ASS、SSA 和 VTT 副本。</string>
+    <string name="detail_subtitles_empty">自动匹配同目录及 Subs 子目录字幕，支持 SRT、ASS、SSA、VTT、SUB、LRC 等格式。</string>
+    <string name="detail_picker_unavailable">未找到可用的文件选择器。</string>
     <string name="detail_subtitle_source_same_dir">同目录字幕 · 在首页管理</string>
     <string name="detail_subtitle_source_private">已添加的私有副本</string>
     <string name="detail_subtitle_delete">删除</string>

@@ -25,7 +25,7 @@ internal class WebUploadListeners(
     private val lock = Any()
     private val listeners = LinkedHashMap<ServerSocket, WebUploadEndpoint>()
     private val clients = HashSet<Socket>()
-    private val workers = ThreadPoolExecutor(2, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8), ThreadPoolExecutor.AbortPolicy())
+    private val workers = ThreadPoolExecutor(4, 12, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32), ThreadPoolExecutor.AbortPolicy())
     private var started = false
     private var closed = false
 
@@ -120,7 +120,17 @@ internal class WebUploadListeners(
         } catch (_: SocketException) {
             // 单个客户端断开不影响监听。
         } catch (_: RejectedExecutionException) {
-            // 请求池已满，不保留连接。
+            // 请求池已满时明确回 503，避免静默断开导致浏览器误判服务掉线。
+            runCatching {
+                val body = """{"error":"服务繁忙，请稍后重试"}""".toByteArray(Charsets.UTF_8)
+                val headers = responseHeaders(503, "application/json; charset=utf-8", body.size.toLong(), "Retry-After: 2\r\n")
+                client.soTimeout = 1_000
+                client.getOutputStream().apply {
+                    write(headers.toByteArray(Charsets.US_ASCII))
+                    write(body)
+                    flush()
+                }
+            }
         } finally {
             if (!submitted) {
                 clients.remove(client)

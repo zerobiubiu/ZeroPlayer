@@ -1,11 +1,21 @@
 package com.privateplayer.feature.home
 
 import com.privateplayer.core.design.components.canConfirmName
+import com.privateplayer.domain.model.AppSettings
+import com.privateplayer.domain.model.HomeSortOption
+import com.privateplayer.domain.model.PlaybackProgressMode
 import com.privateplayer.domain.model.PrivateFileIdentity
+import com.privateplayer.domain.model.SubtitleBackground
+import com.privateplayer.domain.model.SubtitleFont
+import com.privateplayer.domain.model.SubtitleFontStyle
+import com.privateplayer.domain.model.SubtitleTextColor
+import com.privateplayer.domain.model.ThemeMode
+import com.privateplayer.domain.model.VideoAspect
 import com.privateplayer.domain.repository.FileTreeEntry
 import com.privateplayer.domain.repository.FileTreeEntryChangedException
 import java.io.File
 import com.privateplayer.domain.repository.FileTreeRepository
+import com.privateplayer.domain.repository.SettingsRepository
 import com.privateplayer.domain.usecase.NoOpPlaybackStopper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -59,7 +69,7 @@ class HomeViewModelTest {
             directories["片段"] = listOf(directory("片段/2026"))
             directories["片段/2026"] = listOf(file("片段/2026/电影.mp4", video = true))
         }
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.uiState.collect {} }
         runCurrent()
 
@@ -85,7 +95,7 @@ class HomeViewModelTest {
     @Test
     fun `视频按需创建记录并复用已有记录 普通文件不播放`() = runTest(dispatcher) {
         val repository = FakeFileTreeRepository()
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
         val played = mutableListOf<Long>()
         val messages = mutableListOf<HomeMessage>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.messages.collect { messages += it } }
@@ -114,7 +124,7 @@ class HomeViewModelTest {
         val repository = FakeFileTreeRepository().apply {
             directories[""] = listOf(source, directory("目标"), file("文本.txt"))
         }
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
 
         assertEquals(listOf("目标"), model.directoriesForMove("", source).map { it.name })
     }
@@ -125,7 +135,7 @@ class HomeViewModelTest {
             directories[""] = listOf(directory("旧目录"))
             directories["旧目录"] = listOf(file("旧目录/视频.mp4", video = true))
         }
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.uiState.collect {} }
         runCurrent()
         model.openDirectory("旧目录")
@@ -148,7 +158,7 @@ class HomeViewModelTest {
     @Test
     fun `读取失败可重试 操作失败有反馈`() = runTest(dispatcher) {
         val repository = FakeFileTreeRepository().apply { failedDirectories += "" }
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
         val messages = mutableListOf<HomeMessage>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.uiState.collect {} }
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.messages.collect { messages += it } }
@@ -173,7 +183,7 @@ class HomeViewModelTest {
     @Test
     fun `新建文件夹成功只反馈结果`() = runTest(dispatcher) {
         val repository = FakeFileTreeRepository()
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
         val messages = mutableListOf<HomeMessage>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.messages.collect { messages += it } }
 
@@ -200,7 +210,7 @@ class HomeViewModelTest {
     @Test
     fun `批量删除部分失败保留失败项`() = runTest(dispatcher) {
         val repository = FakeFileTreeRepository().apply { failPaths += "b.txt" }
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
         var result: BatchResult? = null
         model.deleteBatch(listOf(file("a.txt"), file("b.txt"), file("c.txt"))) { result = it }
         runCurrent()
@@ -217,7 +227,7 @@ class HomeViewModelTest {
         val replacement = selected.copy(identity = PrivateFileIdentity(1, 2))
         val sibling = file("b.txt")
         val repository = FakeFileTreeRepository().apply { directories[""] = listOf(replacement, sibling) }
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
         val messages = mutableListOf<HomeMessage>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.messages.collect { messages += it } }
         model.delete(selected)
@@ -233,7 +243,7 @@ class HomeViewModelTest {
     @Test
     fun `批量移动全部成功`() = runTest(dispatcher) {
         val repository = FakeFileTreeRepository()
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
         var result: BatchResult? = null
         model.moveBatch(listOf(file("a.txt"), file("b.txt")), "目标") { result = it }
         runCurrent()
@@ -244,7 +254,7 @@ class HomeViewModelTest {
     @Test
     fun `批量删除全部失败`() = runTest(dispatcher) {
         val repository = FakeFileTreeRepository().apply { failOperations = true }
-        val model = HomeViewModel(repository, NoOpPlaybackStopper, dispatcher)
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
         var result: BatchResult? = null
         model.deleteBatch(listOf(file("a.txt"), file("b.txt"))) { result = it }
         runCurrent()
@@ -262,18 +272,132 @@ class HomeViewModelTest {
         val none = HomeMessage.BatchDone(BatchResult(emptyList(), listOf("a" to "err")))
         assertEquals(R.string.home_batch_result_all_failed, none.labelRes())
     }
+
+    @Test
+    fun `首页支持多种排序方式并保持文件夹置顶`() = runTest(dispatcher) {
+        val repository = FakeFileTreeRepository().apply {
+            directories[""] = listOf(
+                directory("B目录", modifiedAt = 100),
+                directory("A目录", modifiedAt = 200),
+                file("a_small.mp4", video = true, sizeBytes = 100, modifiedAt = 300, durationMs = 100_000, playbackPositionMs = 20_000),
+                file("c_large.mp4", video = true, sizeBytes = 500, modifiedAt = 100, durationMs = 100_000, playbackPositionMs = 80_000),
+                file("b_mid.txt", sizeBytes = 300, modifiedAt = 200),
+            )
+        }
+        val settings = FakeSettingsRepository()
+        val model = HomeViewModel(repository, settings, NoOpPlaybackStopper, dispatcher)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.uiState.collect {} }
+        runCurrent()
+
+        assertEquals(listOf("A目录", "B目录", "a_small.mp4", "b_mid.txt", "c_large.mp4"), model.uiState.value.entries.map { it.name })
+
+        model.setSortOption(HomeSortOption.SIZE_DESC)
+        runCurrent()
+        assertEquals(listOf("A目录", "B目录", "c_large.mp4", "b_mid.txt", "a_small.mp4"), model.uiState.value.entries.map { it.name })
+
+        model.setSortOption(HomeSortOption.MODIFIED_DESC)
+        runCurrent()
+        assertEquals(listOf("A目录", "B目录", "a_small.mp4", "b_mid.txt", "c_large.mp4"), model.uiState.value.entries.map { it.name })
+
+        model.setSortOption(HomeSortOption.PROGRESS_DESC)
+        runCurrent()
+        assertEquals(listOf("A目录", "B目录", "c_large.mp4", "a_small.mp4", "b_mid.txt"), model.uiState.value.entries.map { it.name })
+    }
+
+    @Test
+    fun `目录内搜索不区分大小写且切换目录自动清空`() = runTest(dispatcher) {
+        val repository = FakeFileTreeRepository().apply {
+            directories[""] = listOf(directory("动漫"), file("Episode01.mp4", video = true), file("movie.mp4", video = true))
+            directories["动漫"] = listOf(file("动漫/第1集.mp4", video = true))
+        }
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.uiState.collect {} }
+        runCurrent()
+
+        model.setSearchQuery("episode")
+        runCurrent()
+        assertEquals(listOf("Episode01.mp4"), model.uiState.value.entries.map { it.name })
+
+        model.openDirectory("动漫")
+        runCurrent()
+        assertEquals("", model.uiState.value.searchQuery)
+        assertEquals(listOf("第1集.mp4"), model.uiState.value.entries.map { it.name })
+    }
+
+    @Test
+    fun `视频播放进度百分比正确计算`() {
+        assertEquals(null, videoProgressPercent(directory("文件夹")))
+        assertEquals(null, videoProgressPercent(file("文档.txt")))
+        assertEquals(0, videoProgressPercent(file("未看.mp4", video = true, durationMs = 100_000, playbackPositionMs = 0)))
+        assertEquals(50, videoProgressPercent(file("一半.mp4", video = true, durationMs = 100_000, playbackPositionMs = 50_000)))
+        assertEquals(100, videoProgressPercent(file("接近结束.mp4", video = true, durationMs = 100_000, playbackPositionMs = 98_500)))
+    }
+
+    @Test
+    fun `批量移动目标排除全部已选文件夹及其子目录`() = runTest(dispatcher) {
+        val dirA = directory("甲")
+        val dirB = directory("乙")
+        val dirC = directory("丙")
+        val repository = FakeFileTreeRepository().apply {
+            directories[""] = listOf(dirA, dirB, dirC, file("片.mp4", video = true))
+        }
+        val model = HomeViewModel(repository, FakeSettingsRepository(), NoOpPlaybackStopper, dispatcher)
+
+        val candidates = model.directoriesForMove("", setOf("甲", "乙"))
+        assertEquals(listOf("丙"), candidates.map { it.name })
+    }
 }
 
-private fun directory(path: String) = FileTreeEntry(
-    name = path.substringAfterLast('/'), path = path, isDirectory = true, sizeBytes = 0, modifiedAt = 0,
+private fun directory(path: String, modifiedAt: Long = 0) = FileTreeEntry(
+    name = path.substringAfterLast('/'), path = path, isDirectory = true, sizeBytes = 0, modifiedAt = modifiedAt,
     identity = PrivateFileIdentity(1, path.hashCode().toLong()),
 )
 
-private fun file(path: String, video: Boolean = false, mediaId: Long? = null) = FileTreeEntry(
-    name = path.substringAfterLast('/'), path = path, isDirectory = false, sizeBytes = 1, modifiedAt = 0,
+private fun file(
+    path: String,
+    video: Boolean = false,
+    mediaId: Long? = null,
+    sizeBytes: Long = 1,
+    modifiedAt: Long = 0,
+    durationMs: Long = 0,
+    playbackPositionMs: Long = 0,
+) = FileTreeEntry(
+    name = path.substringAfterLast('/'), path = path, isDirectory = false, sizeBytes = sizeBytes, modifiedAt = modifiedAt,
     identity = PrivateFileIdentity(1, path.hashCode().toLong()),
-    isVideo = video, mediaId = mediaId,
+    isVideo = video, mediaId = mediaId, durationMs = durationMs, playbackPositionMs = playbackPositionMs,
 )
+
+private class FakeSettingsRepository : SettingsRepository {
+    private val settings = MutableStateFlow(AppSettings())
+    override fun observeSettings(): Flow<AppSettings> = settings
+    override suspend fun setThemeMode(mode: ThemeMode) = Unit
+    override suspend fun setHomeSortOption(option: HomeSortOption) {
+        settings.value = settings.value.copy(display = settings.value.display.copy(homeSortOption = option))
+    }
+    override suspend fun setAutoPlayNext(enabled: Boolean) = Unit
+    override suspend fun setPlaybackProgressMode(mode: PlaybackProgressMode) = Unit
+    override suspend fun setDefaultSpeed(speed: Float) = Unit
+    override suspend fun setDefaultAspect(aspect: VideoAspect) = Unit
+    override suspend fun setSeekStepSeconds(seconds: Int) = Unit
+    override suspend fun setLongPressSpeed(speed: Float) = Unit
+    override suspend fun setFastSeekEnabled(enabled: Boolean) = Unit
+    override suspend fun setSubtitleFontScale(scale: Float) = Unit
+    override suspend fun setSubtitleFont(font: SubtitleFont) = Unit
+    override suspend fun setSubtitleFontStyle(style: SubtitleFontStyle) = Unit
+    override suspend fun setSubtitleBackground(background: SubtitleBackground) = Unit
+    override suspend fun setSubtitleTextColor(color: SubtitleTextColor) = Unit
+    override suspend fun setSubtitleVerticalOffset(percent: Int) = Unit
+    override suspend fun setSubtitleOverrideAss(enabled: Boolean) = Unit
+    override suspend fun setSubtitleDelayStep(stepMs: Int) = Unit
+    override suspend fun resetSubtitleAppearance() = Unit
+    override suspend fun setBrightnessGesture(enabled: Boolean) = Unit
+    override suspend fun setVolumeGesture(enabled: Boolean) = Unit
+    override suspend fun setSeekGesture(enabled: Boolean) = Unit
+    override suspend fun setLongPressSpeedGesture(enabled: Boolean) = Unit
+    override suspend fun setHapticsEnabled(enabled: Boolean) = Unit
+    override suspend fun setGenerateThumbnails(enabled: Boolean) = Unit
+    override suspend fun setDuplicateDetection(enabled: Boolean) = Unit
+}
 
 private class FakeFileTreeRepository : FileTreeRepository {
     val directories = mutableMapOf<String, List<FileTreeEntry>>("" to emptyList())

@@ -2,8 +2,8 @@ package com.privateplayer.core.design.components
 
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
@@ -29,7 +29,7 @@ enum class FileAction(@StringRes val labelRes: Int, val icon: ImageVector) {
     Export(R.string.design_action_export, Icons.Outlined.Upload),
     Share(R.string.design_action_share, Icons.Outlined.Share),
     Rename(R.string.design_action_rename, Icons.Outlined.Edit),
-    Move(R.string.design_action_move, Icons.Outlined.DriveFileMove),
+    Move(R.string.design_action_move, Icons.AutoMirrored.Outlined.DriveFileMove),
     Delete(R.string.design_action_delete, Icons.Outlined.Delete),
 }
 

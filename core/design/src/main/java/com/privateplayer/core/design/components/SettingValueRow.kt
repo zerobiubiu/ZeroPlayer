@@ -42,26 +42,40 @@ fun SettingValueRow(
     actionLabel: String,
     onClick: () -> Unit,
     role: Role = Role.Button,
+    enabled: Boolean = true,
     popup: @Composable () -> Unit = {},
 ) {
+    val contentAlpha = if (enabled) 1f else 0.38f
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         modifier = Modifier.fillMaxWidth().testTag("setting-$title")
-            .clickable(role = role, onClickLabel = actionLabel, onClick = onClick)
+            .clickable(enabled = enabled, role = role, onClickLabel = actionLabel, onClick = onClick)
             .heightIn(min = 56.dp).padding(horizontal = Spacing.lg, vertical = Spacing.md),
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+            modifier = Modifier.weight(1f),
+        )
         // 外层给长文本保留换行空间；内层紧包内容，不能把占满一列的容器当作弹窗锚点。
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             Box {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     Text(
-                        value, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End,
+                        value,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+                        textAlign = TextAlign.End,
                         modifier = Modifier.weight(1f, fill = false).testTag("setting-value-$title"),
                     )
-                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("setting-affordance-$title"))
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                        modifier = Modifier.testTag("setting-affordance-$title"),
+                    )
                 }
                 popup()
             }

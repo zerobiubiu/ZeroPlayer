@@ -130,11 +130,18 @@
     return `${value.toFixed(value >= 10 ? 1 : 2)} ${units[index]}`;
   }
 
+  const dateFormatter = typeof Intl !== "undefined" && Intl.DateTimeFormat
+    ? new Intl.DateTimeFormat("zh-CN", {
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+    })
+    : null;
+
   function formatDate(value) {
     if (value === null || value === undefined || value === "") return "修改时间未知";
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "修改时间未知";
-    return `修改于 ${date.toLocaleString("zh-CN")}`;
+    return `修改于 ${dateFormatter ? dateFormatter.format(date) : date.toLocaleString("zh-CN")}`;
   }
 
   function displayPath(path) {
@@ -249,6 +256,41 @@
       (entry.type === "file" || entry.type === "directory"));
   }
 
+  const RENDER_BATCH_SIZE = 200;
+  let pendingDirectoryRefresh = null;
+  function scheduleDirectoryRefresh(path) {
+    if (!pathReady || requestedPath !== path) return;
+    if (pendingDirectoryRefresh !== null) window.clearTimeout(pendingDirectoryRefresh);
+    pendingDirectoryRefresh = window.setTimeout(() => {
+      pendingDirectoryRefresh = null;
+      if (pathReady && requestedPath === path) loadFiles(path);
+    }, 400);
+  }
+
+  function renderDirectoryEntries(entries) {
+    ui.filesList.replaceChildren();
+    let rendered = 0;
+    function appendBatch() {
+      const slice = entries.slice(rendered, rendered + RENDER_BATCH_SIZE);
+      const fragment = document.createDocumentFragment();
+      slice.forEach((entry) => fragment.append(makeEntry(entry)));
+      rendered += slice.length;
+      if (rendered < entries.length) {
+        const moreRow = element("li", "entry-item");
+        const moreBtn = element("button", "button button-secondary", `显示更多（剩余 ${entries.length - rendered} 项）`);
+        moreBtn.type = "button";
+        moreBtn.addEventListener("click", () => {
+          moreRow.remove();
+          appendBatch();
+        });
+        moreRow.append(moreBtn);
+        fragment.append(moreRow);
+      }
+      ui.filesList.append(fragment);
+    }
+    if (entries.length > 0) appendBatch();
+  }
+
   async function loadFiles(path) {
     const sequence = ++filesSequence;
     requestedPath = path;
@@ -265,9 +307,7 @@
       pathReady = true;
       const restoreFocus = ui.filesList.contains(document.activeElement) || ui.breadcrumbs.contains(document.activeElement);
       renderBreadcrumbs(currentPath);
-      const fragment = document.createDocumentFragment();
-      body.entries.forEach((entry) => fragment.append(makeEntry(entry)));
-      ui.filesList.replaceChildren(fragment);
+      renderDirectoryEntries(body.entries);
       ui.filesState.hidden = body.entries.length !== 0;
       ui.filesState.textContent = "目录为空";
       if (restoreFocus) ui.breadcrumbs.querySelector('[aria-current="page"]').focus();
@@ -437,7 +477,7 @@
       retry.hidden = true;
       list.replaceChildren();
       try {
-        const body = await api("/api/files", { path });
+        const body = await api("/api/files", { path, type: "directory" });
         if (!validListing(body)) throw new Error("设备返回了无法识别的文件列表");
         if (generation !== dialogGeneration || sequence !== pickerSequence) return;
         destination = body.path;
@@ -716,56 +756,126 @@
     });
   }
 
-  async function trackTask(item) {
+  const taskStateLabels = {
+    QUEUED: "已接收，等待保存",
+    RUNNING: "正在保存",
+    COMMITTING: "正在确认保存结果",
+    COMPLETED: "已保存",
+    FAILED: "保存失败",
+    CANCELED: "已取消保存",
+  };
+  const trackedTasks = new Set();
+  let batchPollRunning = false;
+
+  function applyTaskStatus(item, result) {
+    if (!result || !Object.prototype.hasOwnProperty.call(taskStateLabels, result.state)) {
+      throw new Error("设备返回了无法识别的任务状态");
+    }
+    const detail = typeof result.errorMessage === "string" ? result.errorMessage : "";
+    if (result.state === "COMPLETED") {
+      item.progressRow.hidden = true;
+      setState(item, "completed", taskStateLabels[result.state], detail);
+      scheduleDirectoryRefresh(item.path);
+      return true;
+    }
+    if (result.state === "FAILED" || result.state === "CANCELED") {
+      item.progressRow.hidden = true;
+      item.canRetry = result.state === "FAILED" && result.canRetry !== false;
+      setState(item, result.state === "FAILED" ? "failed" : "canceled", taskStateLabels[result.state],
+        detail || "请检查文件夹中的文件以及手机上的任务状态。");
+      scheduleDirectoryRefresh(item.path);
+      return true;
+    }
+    setState(item, "importing", taskStateLabels[result.state], detail);
+    return false;
+  }
+
+  async function runBatchTaskPoller() {
+    if (batchPollRunning) return;
+    batchPollRunning = true;
+    try {
+      while (trackedTasks.size > 0) {
+        const items = Array.from(trackedTasks).filter((item) => queue.includes(item) && item.taskId);
+        for (const stale of Array.from(trackedTasks)) {
+          if (!items.includes(stale)) {
+            stale.tracking = false;
+            trackedTasks.delete(stale);
+          }
+        }
+        if (items.length === 0) break;
+        const ids = items.map((item) => item.taskId);
+        try {
+          let resultsById = null;
+          if (ids.length === 1) {
+            const single = await api(`/api/uploads/${encodeURIComponent(ids[0])}`);
+            resultsById = { [ids[0]]: single };
+          } else {
+            const batch = await api("/api/uploads/batch", { ids: ids.join(",") });
+            if (batch && typeof batch.tasks === "object" && batch.tasks !== null) {
+              resultsById = batch.tasks;
+            }
+          }
+          if (!resultsById) throw new Error("设备返回了无法识别的批量任务状态");
+          for (const item of items) {
+            if (!queue.includes(item)) {
+              trackedTasks.delete(item);
+              item.tracking = false;
+              continue;
+            }
+            const result = resultsById[item.taskId];
+            if (!result) {
+              item.progressRow.hidden = true;
+              setState(item, "unknown", "保存状态未知", "未查到该任务，请在手机上查看保存结果。");
+              trackedTasks.delete(item);
+              item.tracking = false;
+              renderItemActions(item);
+              continue;
+            }
+            try {
+              const done = applyTaskStatus(item, result);
+              if (done) {
+                trackedTasks.delete(item);
+                item.tracking = false;
+                renderItemActions(item);
+              }
+            } catch (error) {
+              item.progressRow.hidden = true;
+              setState(item, "unknown", "保存状态未知", `查询失败：${error.message}。可重新查询，不必再次上传。`);
+              trackedTasks.delete(item);
+              item.tracking = false;
+              renderItemActions(item);
+            }
+          }
+        } catch (error) {
+          for (const item of items) {
+            if (queue.includes(item)) {
+              item.progressRow.hidden = true;
+              setState(item, "unknown", "保存状态未知", `查询失败：${error.message}。可重新查询，不必再次上传。`);
+              renderItemActions(item);
+            }
+            item.tracking = false;
+            trackedTasks.delete(item);
+          }
+          break;
+        }
+        if (trackedTasks.size > 0) {
+          await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        }
+      }
+    } finally {
+      batchPollRunning = false;
+    }
+  }
+
+  function trackTask(item) {
     if (item.tracking || !item.taskId || !queue.includes(item)) return;
     item.tracking = true;
     // 入队时文件已接收完毕，任务字节数不代表手机的保存进度。
     setProgress(item, null, null, "保存进度");
     item.progressLabel.hidden = true;
     setState(item, "importing", "已接收，正在查询保存状态");
-    try {
-      while (queue.includes(item)) {
-        const result = await api(`/api/uploads/${encodeURIComponent(item.taskId)}`);
-        if (!queue.includes(item)) return;
-        const labels = {
-          QUEUED: "已接收，等待保存",
-          RUNNING: "正在保存",
-          COMMITTING: "正在确认保存结果",
-          COMPLETED: "已保存",
-          FAILED: "保存失败",
-          CANCELED: "已取消保存",
-        };
-        if (!Object.prototype.hasOwnProperty.call(labels, result.state)) {
-          throw new Error("设备返回了无法识别的任务状态");
-        }
-        const detail = typeof result.errorMessage === "string" ? result.errorMessage : "";
-        if (result.state === "COMPLETED") {
-          item.progressRow.hidden = true;
-          setState(item, "completed", labels[result.state], detail);
-          if (pathReady && requestedPath === item.path) loadFiles(item.path);
-          return;
-        }
-        if (result.state === "FAILED" || result.state === "CANCELED") {
-          item.progressRow.hidden = true;
-          // 旧版状态响应没有此字段；新服务对已丢失的上传暂存明确返回 false。
-          item.canRetry = result.state === "FAILED" && result.canRetry !== false;
-          setState(item, result.state === "FAILED" ? "failed" : "canceled", labels[result.state],
-            detail || "请检查文件夹中的文件以及手机上的任务状态。");
-          if (pathReady && requestedPath === item.path) loadFiles(item.path);
-          return;
-        }
-        setState(item, "importing", labels[result.state], detail);
-        await new Promise((resolve) => window.setTimeout(resolve, 2000));
-      }
-    } catch (error) {
-      if (queue.includes(item)) {
-        item.progressRow.hidden = true;
-        setState(item, "unknown", "保存状态未知", `查询失败：${error.message}。可重新查询，不必再次上传。`);
-      }
-    } finally {
-      item.tracking = false;
-      if (queue.includes(item)) renderItemActions(item);
-    }
+    trackedTasks.add(item);
+    runBatchTaskPoller();
   }
 
   async function runQueue(items) {
@@ -792,6 +902,8 @@
           const detail = result.detail;
           if (result.kind === "canceled") {
             setState(item, "canceled", "已请求取消传输", detail);
+            // 给服务端连接释放上传互斥锁留出短暂缓冲，避免下一项立即撞上 409。
+            await new Promise((resolve) => window.setTimeout(resolve, 250));
           } else if (result.kind === "unknown") {
             setState(item, "unknown", "接收状态未知", `${detail} 请先查看手机记录或目标目录，再决定是否重新上传。`);
             paused = true;
@@ -914,6 +1026,13 @@
     }
     addFiles(files);
     if (skippedDirectories) announce("文件夹不能直接拖放上传。请先创建文件夹，再选择其中的文件。");
+  });
+
+  window.addEventListener("beforeunload", (event) => {
+    if (busy) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
   });
 
   updateControls();

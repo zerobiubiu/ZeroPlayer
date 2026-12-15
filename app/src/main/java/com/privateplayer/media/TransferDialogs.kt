@@ -49,16 +49,28 @@ internal fun ImportTasksDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val allNotices = notices + state.notices
-                items(allNotices.size) { index ->
+                items(
+                    count = allNotices.size,
+                    key = { index -> "notice-$index-${allNotices[index].hashCode()}" },
+                    contentType = { "notice" },
+                ) { index ->
                     Text(
                         allNotices[index],
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
-                if (state.enqueuing) item { Text(stringResource(R.string.app_import_creating)) }
-                if (tasks.isEmpty() && !state.enqueuing && allNotices.isEmpty()) item { Text(stringResource(R.string.app_import_empty)) }
-                items(tasks, key = ImportTask::id) { task ->
+                if (state.enqueuing) {
+                    item(key = "creating", contentType = "status") {
+                        Text(stringResource(R.string.app_import_creating))
+                    }
+                }
+                if (tasks.isEmpty() && !state.enqueuing && allNotices.isEmpty()) {
+                    item(key = "empty", contentType = "status") {
+                        Text(stringResource(R.string.app_import_empty))
+                    }
+                }
+                items(tasks, key = ImportTask::id, contentType = { "task" }) { task ->
                     ImportTaskRow(task, onCancel, onRetry, onRemove, onDiscardLocal)
                 }
             }

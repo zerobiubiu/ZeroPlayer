@@ -36,4 +36,9 @@ internal class SettingsWriteQueue(
     fun submit(write: suspend () -> Unit) {
         queue.trySend(write)
     }
+
+    /** 关闭通道：已提交的写入会全部执行完毕后再自然退出消费协程，避免 ViewModel 销毁后永久泄漏。 */
+    fun close() {
+        queue.close()
+    }
 }

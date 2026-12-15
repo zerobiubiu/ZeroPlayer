@@ -57,6 +57,60 @@ private fun truncateUtf8(value: String, maxBytes: Int): String {
     return result.toString()
 }
 
+/** 单区间字节范围解析结果（闭区间 [start, endInclusive]）。 */
+internal sealed interface ParsedByteRange {
+    data object None : ParsedByteRange
+    data class Single(val start: Long, val endInclusive: Long) : ParsedByteRange
+    data object Unsatisfiable : ParsedByteRange
+}
+
+/** 解析 RFC 9110 单区间 Range: bytes=start-end / bytes=start- / bytes=-suffix；多区间回退全量。 */
+internal fun parseSingleByteRange(header: String?, totalLength: Long): ParsedByteRange {
+    if (header.isNullOrBlank()) return ParsedByteRange.None
+    val trimmed = header.trim()
+    if (!trimmed.startsWith("bytes=", ignoreCase = true)) return ParsedByteRange.None
+    val spec = trimmed.substring(6).trim()
+    if (spec.isEmpty() || ',' in spec) return ParsedByteRange.None
+    if (totalLength <= 0L) return ParsedByteRange.Unsatisfiable
+    val dash = spec.indexOf('-')
+    if (dash < 0) return ParsedByteRange.Unsatisfiable
+    val startPart = spec.substring(0, dash).trim()
+    val endPart = spec.substring(dash + 1).trim()
+    return if (startPart.isEmpty()) {
+        val suffix = endPart.toLongOrNull() ?: return ParsedByteRange.Unsatisfiable
+        if (suffix <= 0L) return ParsedByteRange.Unsatisfiable
+        val start = (totalLength - suffix).coerceAtLeast(0L)
+        ParsedByteRange.Single(start, totalLength - 1L)
+    } else {
+        val start = startPart.toLongOrNull() ?: return ParsedByteRange.Unsatisfiable
+        if (start < 0L || start >= totalLength) return ParsedByteRange.Unsatisfiable
+        val end = if (endPart.isEmpty()) {
+            totalLength - 1L
+        } else {
+            val parsedEnd = endPart.toLongOrNull() ?: return ParsedByteRange.Unsatisfiable
+            if (parsedEnd < start) return ParsedByteRange.Unsatisfiable
+            parsedEnd.coerceAtMost(totalLength - 1L)
+        }
+        ParsedByteRange.Single(start, end)
+    }
+}
+
+/** 为 Content-Disposition 生成保留扩展名的安全 ASCII 回退名。 */
+internal fun asciiFallbackFileName(displayName: String): String {
+    val dot = displayName.lastIndexOf('.')
+    val ext = if (dot > 0 && dot < displayName.lastIndex) {
+        displayName.substring(dot).filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '.' }
+            .take(12)
+    } else ""
+    val stem = (if (ext.isNotEmpty()) displayName.substring(0, dot) else displayName)
+        .map { if (it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-') it else '_' }
+        .joinToString("")
+        .trim('_')
+        .take(48)
+        .ifEmpty { "download" }
+    return "$stem$ext"
+}
+
 /** 大文件的响应长度保持 Long，不经过 Int 转换。 */
 internal fun responseHeaders(code: Int, type: String, length: Long, extra: String = ""): String {
     require(length >= 0L)
@@ -64,10 +118,13 @@ internal fun responseHeaders(code: Int, type: String, length: Long, extra: Strin
         200 -> "OK"
         201 -> "Created"
         202 -> "Accepted"
+        206 -> "Partial Content"
         400 -> "Bad Request"
         404 -> "Not Found"
         409 -> "Conflict"
         411 -> "Length Required"
+        416 -> "Range Not Satisfiable"
+        503 -> "Service Unavailable"
         507 -> "Insufficient Storage"
         else -> "Internal Server Error"
     }

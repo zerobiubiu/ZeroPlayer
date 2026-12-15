@@ -9,10 +9,16 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -47,7 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatBytes
 import com.privateplayer.core.design.components.AppTopBar
@@ -63,6 +70,8 @@ import com.privateplayer.domain.model.PlaybackSpeedLimits
 import com.privateplayer.core.design.R as DesignR
 import com.privateplayer.domain.model.ThemeMode
 import com.privateplayer.domain.model.VideoAspect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** 设置按观看、文件和应用分组；路由 ID 不依赖可见标题。 */
@@ -104,7 +113,7 @@ fun SettingsHubScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs) }
+    val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs.toTypedArray()) }
 
     LaunchedEffect(messageText) {
         messageText?.let {
@@ -113,13 +122,24 @@ fun SettingsHubScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            AppTopBar(title = stringResource(R.string.settings_title))
-            SnackbarHost(snackbarHostState)
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = { AppTopBar(title = stringResource(R.string.settings_title)) },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        ) {
             LazyColumn(
                 contentPadding = PaddingValues(bottom = Spacing.contentBottom),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 720.dp),
             ) {
                 SettingsSection.groups.forEach { (heading, sections) ->
                     item(key = heading) {
@@ -136,7 +156,6 @@ fun SettingsHubScreen(
                 }
             }
         }
-
     }
 }
 
@@ -176,7 +195,7 @@ fun SettingsSectionScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs) }
+    val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs.toTypedArray()) }
 
     LaunchedEffect(messageText) {
         messageText?.let {
@@ -185,16 +204,28 @@ fun SettingsSectionScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
             AppTopBar(
                 title = stringResource(section.titleRes),
                 onBack = onBack,
             )
-            SnackbarHost(snackbarHostState)
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .widthIn(max = 720.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = Spacing.contentBottom),
             ) {
@@ -209,7 +240,6 @@ fun SettingsSectionScreen(
                 }
             }
         }
-
     }
 }
 
@@ -223,6 +253,12 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
                 description = null,
                 checked = playback.autoPlayNext,
                 onCheckedChange = viewModel::setAutoPlayNext,
+            )
+            SwitchRow(
+                title = stringResource(R.string.settings_fast_seek),
+                description = stringResource(R.string.settings_fast_seek_desc),
+                checked = playback.fastSeekEnabled,
+                onCheckedChange = viewModel::setFastSeekEnabled,
             )
             SettingsDropdownRow(
                 title = stringResource(R.string.settings_progress_mode),
@@ -337,6 +373,7 @@ private fun GestureSettings(state: SettingsUiState, viewModel: SettingsViewModel
                 unit = stringResource(R.string.settings_unit_times),
                 minimum = PlaybackSpeedLimits.MIN_TEMPORARY.toDouble(), maximum = PlaybackSpeedLimits.MAX.toDouble(),
                 rangeLabel = stringResource(R.string.settings_range_speed, PlaybackSpeedLimits.MIN_TEMPORARY.toString(), PlaybackSpeedLimits.MAX.toInt()), integerOnly = false,
+                enabled = gesture.longPressSpeedEnabled,
                 onCommit = { viewModel.setLongPressSpeed(it.toFloat()) },
             )
         }
@@ -424,6 +461,18 @@ private fun AboutSettings(state: SettingsUiState) {
     var licenseText by remember { mutableStateOf<String?>(null) }
     val loadFailedText = stringResource(R.string.settings_about_licenses_load_failed)
 
+    LaunchedEffect(showLicenses) {
+        if (showLicenses && licenseText == null) {
+            licenseText = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.assets.open("third-party-licenses/NOTICE.txt").bufferedReader().use { it.readText() } +
+                        "\n\n" +
+                        context.assets.open("third-party-licenses/LICENSE.libmpv-android").bufferedReader().use { it.readText() }
+                }.getOrElse { loadFailedText }
+            }
+        }
+    }
+
     SettingSection(title = stringResource(R.string.settings_about_version_info)) {
         Column {
             InfoRow(stringResource(R.string.settings_about_version), state.versionName)
@@ -435,14 +484,7 @@ private fun AboutSettings(state: SettingsUiState) {
             SettingsNote(stringResource(R.string.settings_about_product_note))
             SettingsNote(stringResource(R.string.settings_about_license_note))
             TextButton(
-                onClick = {
-                    licenseText = runCatching {
-                        context.assets.open("third-party-licenses/NOTICE.txt").bufferedReader().use { it.readText() } +
-                            "\n\n" +
-                            context.assets.open("third-party-licenses/LICENSE.libmpv-android").bufferedReader().use { it.readText() }
-                    }.getOrElse { loadFailedText }
-                    showLicenses = true
-                },
+                onClick = { showLicenses = true },
                 modifier = Modifier.padding(horizontal = Spacing.screenHorizontal),
             ) { Text(stringResource(R.string.settings_about_licenses)) }
         }
@@ -462,7 +504,7 @@ private fun AboutSettings(state: SettingsUiState) {
             },
             confirmButton = {
                 TextButton(onClick = { showLicenses = false }) {
-                    Text(stringResource(DesignR.string.design_cancel))
+                    Text(stringResource(DesignR.string.design_close))
                 }
             },
         )

@@ -7,6 +7,8 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,13 +35,24 @@ class MediaProbe @Inject constructor() {
         val mimeType: String?,
     )
 
-    /** 探测失败不阻止导入：缺省值保证记录可用，并在字段上体现“未知”。 */
-    fun probe(file: File, declaredMimeType: String?): ProbedMetadata {
+    data class ProbeWithThumbnail(
+        val metadata: ProbedMetadata,
+        val thumbnailGenerated: Boolean,
+    )
+
+    /** 单次打开 MediaMetadataRetriever 同时完成元数据探测与缩略图抽取，避免重复解析大容器。 */
+    fun probeWithThumbnail(
+        file: File,
+        declaredMimeType: String?,
+        thumbnailOutput: File?,
+        positionRatio: Float = 0.15f,
+    ): ProbeWithThumbnail {
         var durationMs = 0L
         var width = 0
         var height = 0
         var bitrate: Long? = null
         var mimeType = declaredMimeType
+        var thumbnailGenerated = thumbnailOutput != null && thumbnailOutput.isFile && thumbnailOutput.length() > 0L
 
         val retriever = MediaMetadataRetriever()
         try {
@@ -61,13 +74,37 @@ class MediaProbe @Inject constructor() {
                 ?.toLongOrNull()
             mimeType = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
                 ?: declaredMimeType
-        } catch (error: Exception) {
-            // 平台解析器不支持该容器：保留调用方传入的 MIME，其余字段置未知。
+
+            if (thumbnailOutput != null && !thumbnailGenerated) {
+                thumbnailGenerated = runCatching {
+                    captureThumbnailFromRetriever(retriever, durationMs, thumbnailOutput, positionRatio)
+                }.getOrDefault(false)
+            }
+        } catch (_: Exception) {
             mimeType = declaredMimeType
         } finally {
             runCatching { retriever.release() }
         }
 
+        val metadata = extractTracksAndMerge(file, durationMs, width, height, bitrate, mimeType)
+        return ProbeWithThumbnail(metadata, thumbnailGenerated)
+    }
+
+    /** 探测失败不阻止导入：缺省值保证记录可用，并在字段上体现“未知”。 */
+    fun probe(file: File, declaredMimeType: String?): ProbedMetadata =
+        probeWithThumbnail(file, declaredMimeType, thumbnailOutput = null).metadata
+
+    private fun extractTracksAndMerge(
+        file: File,
+        initialDurationMs: Long,
+        initialWidth: Int,
+        initialHeight: Int,
+        bitrate: Long?,
+        mimeType: String?,
+    ): ProbedMetadata {
+        var durationMs = initialDurationMs
+        var width = initialWidth
+        var height = initialHeight
         var videoCodec: String? = null
         var audioCodec: String? = null
         var audioTracks = 0
@@ -102,7 +139,7 @@ class MediaProbe @Inject constructor() {
                     }
                 }
             }
-        } catch (error: Exception) {
+        } catch (_: Exception) {
             // 轨道枚举失败时保留已拿到的信息。
         } finally {
             runCatching { extractor.release() }
@@ -123,42 +160,61 @@ class MediaProbe @Inject constructor() {
 
     /**
      * 生成缩略图。默认取 15% 处的关键帧，避免片头黑帧。
-     * 输出为 JPEG（最长边 720px），写入 `cache/thumbnails`。
+     * 输出为 JPEG（最长边 720px），原子写入 `cache/thumbnails`，并发同指纹安全。
      */
     fun generateThumbnail(video: File, output: File, positionRatio: Float = 0.15f): Boolean {
+        if (output.isFile && output.length() > 0L) return true
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(video.absolutePath)
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
-            val targetUs = (durationMs * 1000L * positionRatio.coerceIn(0f, 0.9f)).toLong()
-
-            val frame: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    targetUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    THUMBNAIL_MAX_WIDTH,
-                    THUMBNAIL_MAX_HEIGHT,
-                )
-            } else {
-                retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            }
-            if (frame == null) return false
-
-            val scaled = scaleDown(frame)
-            output.parentFile?.mkdirs()
-            output.outputStream().use { stream ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, 85, stream)
-                stream.flush()
-            }
-            if (scaled !== frame) scaled.recycle()
-            frame.recycle()
-            output.isFile && output.length() > 0L
-        } catch (error: Exception) {
-            output.delete()
+            captureThumbnailFromRetriever(retriever, durationMs, output, positionRatio)
+        } catch (_: Exception) {
             false
         } finally {
             runCatching { retriever.release() }
+        }
+    }
+
+    private fun captureThumbnailFromRetriever(
+        retriever: MediaMetadataRetriever,
+        durationMs: Long,
+        output: File,
+        positionRatio: Float,
+    ): Boolean {
+        val targetUs = (durationMs * 1000L * positionRatio.coerceIn(0f, 0.9f)).toLong()
+        val frame: Bitmap = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            retriever.getScaledFrameAtTime(
+                targetUs,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                THUMBNAIL_MAX_WIDTH,
+                THUMBNAIL_MAX_HEIGHT,
+            )
+        } else {
+            retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        }) ?: return false
+
+        var scaled: Bitmap? = null
+        var tmp: File? = null
+        return try {
+            scaled = scaleDown(frame)
+            val parent = output.parentFile ?: return false
+            parent.mkdirs()
+            tmp = File.createTempFile(".thumb-", ".part", parent)
+            tmp.outputStream().use { stream ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+                stream.flush()
+            }
+            if (tmp.length() <= 0L) return false
+            Files.move(tmp.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            output.isFile && output.length() > 0L
+        } catch (_: Exception) {
+            false
+        } finally {
+            tmp?.let { runCatching { Files.deleteIfExists(it.toPath()) } }
+            if (scaled != null && scaled !== frame) scaled.recycle()
+            frame.recycle()
         }
     }
 

@@ -65,4 +65,22 @@ class HttpResponseSupportTest {
         assertTrue(responseHeaders(200, "application/octet-stream", 0L).contains("Content-Length: 0\r\n"))
         assertThrows(IllegalArgumentException::class.java) { responseHeaders(200, "x", -1) }
     }
+
+    @Test
+    fun `单区间 Range 解析覆盖起止、后缀和越界`() {
+        assertEquals(ParsedByteRange.None, parseSingleByteRange(null, 1000L))
+        assertEquals(ParsedByteRange.Single(0L, 499L), parseSingleByteRange("bytes=0-499", 1000L))
+        assertEquals(ParsedByteRange.Single(500L, 999L), parseSingleByteRange("bytes=500-", 1000L))
+        assertEquals(ParsedByteRange.Single(900L, 999L), parseSingleByteRange("bytes=-100", 1000L))
+        assertEquals(ParsedByteRange.Single(500L, 999L), parseSingleByteRange("bytes=500-9999", 1000L))
+        assertEquals(ParsedByteRange.Unsatisfiable, parseSingleByteRange("bytes=1000-1200", 1000L))
+        assertEquals(ParsedByteRange.Unsatisfiable, parseSingleByteRange("bytes=600-500", 1000L))
+        assertEquals(ParsedByteRange.None, parseSingleByteRange("bytes=0-10, 20-30", 1000L))
+    }
+
+    @Test
+    fun `ASCII 回退名保留扩展名且不含非 ASCII 字符`() {
+        assertEquals("download.mp4", asciiFallbackFileName("测试视频.mp4"))
+        assertEquals("episode_01.mkv", asciiFallbackFileName("episode 01.mkv"))
+    }
 }

@@ -27,9 +27,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.privateplayer.core.design.theme.PlaceholderPalettes
 import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
@@ -63,8 +65,15 @@ fun MediaThumbnail(
             .background(Brush.linearGradient(palette)),
     ) {
         if (thumbnailFile != null) {
+            val context = LocalContext.current
+            val request = remember(thumbnailFile.absolutePath, thumbnailFile.lastModified()) {
+                ImageRequest.Builder(context)
+                    .data(thumbnailFile)
+                    .memoryCacheKey("${thumbnailFile.absolutePath}:${thumbnailFile.lastModified()}")
+                    .build()
+            }
             AsyncImage(
-                model = thumbnailFile,
+                model = request,
                 contentDescription = null,
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize(),

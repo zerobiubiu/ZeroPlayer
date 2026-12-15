@@ -2,11 +2,16 @@ package com.privateplayer.media
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -22,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -40,7 +46,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.privateplayer.core.design.theme.PrivatePlayerTheme
-import com.privateplayer.domain.model.ImportTaskState
 import com.privateplayer.domain.model.ThemeMode
 import com.privateplayer.feature.detail.MediaDetailScreen
 import com.privateplayer.feature.home.HomeScreen
@@ -57,13 +62,12 @@ fun PrivatePlayerRoot(
     externalIntents: ExternalIntentViewModel,
     fileTransfers: FileTransferViewModel,
     imports: ImportViewModel,
+    onRequestNotificationPermission: () -> Unit = {},
 ) {
     val appViewModel: AppViewModel = hiltViewModel()
-    val settings by appViewModel.settings.collectAsStateWithLifecycle()
-    val importState by imports.uiState.collectAsStateWithLifecycle()
+    val themeMode by appViewModel.themeMode.collectAsStateWithLifecycle()
     val importActionError by imports.taskActionError.collectAsStateWithLifecycle()
     val showImports by externalIntents.showImports.collectAsStateWithLifecycle()
-    val externalNotices by externalIntents.notices.collectAsStateWithLifecycle()
     val readyMediaId by externalIntents.readyMediaId.collectAsStateWithLifecycle()
     val transfer by fileTransfers.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -80,6 +84,7 @@ fun PrivatePlayerRoot(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
+            onRequestNotificationPermission()
             externalIntents.showImportTasks()
             imports.enqueue(uris.map { it.toString() }, localDirectory)
         }
@@ -108,7 +113,7 @@ fun PrivatePlayerRoot(
         }
     }
 
-    val darkTheme = when (settings.display.themeMode) {
+    val darkTheme = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
@@ -118,6 +123,21 @@ fun PrivatePlayerRoot(
         val entry by navController.currentBackStackEntryAsState()
         val currentRoute = entry?.destination?.route
         val showBottomBar = currentRoute == Routes.HOME || currentRoute == Routes.SETTINGS
+        val isPlayerRoute = currentRoute == Routes.PLAYER
+
+        // 非播放页按应用内主题同步状态栏/导航栏明暗图标，避免深浅切换后系统栏图标发灰不可见。
+        DisposableEffect(context, darkTheme, isPlayerRoute) {
+            val activity = context as? ComponentActivity
+            if (activity != null && !isPlayerRoute) {
+                val barStyle = if (darkTheme) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                activity.enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+            onDispose {}
+        }
 
         LaunchedEffect(readyMediaId) {
             readyMediaId?.let { mediaId ->
@@ -139,17 +159,15 @@ fun PrivatePlayerRoot(
         }
 
         Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (showBottomBar) RootBottomBar(navController, currentRoute)
             },
             floatingActionButton = {
-                val hasTasks = importState.activeTasks.isNotEmpty() ||
-                    importState.finishedTasks.any { it.state == ImportTaskState.FAILED || it.canDiscardLocal }
-                if (currentRoute == Routes.HOME && hasTasks && !showImports) {
-                    ExtendedFloatingActionButton(
+                if (currentRoute == Routes.HOME && !showImports) {
+                    ImportTasksFab(
+                        imports = imports,
                         onClick = externalIntents::showImportTasks,
-                        icon = { Icon(Icons.Outlined.Upload, contentDescription = null) },
-                        text = { Text(stringResource(R.string.app_import_tasks)) },
                     )
                 }
             },
@@ -157,7 +175,11 @@ fun PrivatePlayerRoot(
             NavHost(
                 navController = navController,
                 startDestination = Routes.HOME,
-                modifier = if (showBottomBar) Modifier.padding(padding).consumeWindowInsets(padding) else Modifier,
+                modifier = if (showBottomBar) {
+                    Modifier.padding(bottom = padding.calculateBottomPadding()).consumeWindowInsets(padding)
+                } else {
+                    Modifier
+                },
                 popEnterTransition = { EnterTransition.None },
                 popExitTransition = { ExitTransition.None },
                 predictivePopEnterTransition = { _ -> EnterTransition.None },
@@ -175,7 +197,10 @@ fun PrivatePlayerRoot(
                                 fileTransfers.reportError(pickerFailedFormat.format(error.message ?: noPickerText))
                             }
                         },
-                        onOpenWifiImport = { directory -> wifiDirectory = directory },
+                        onOpenWifiImport = { directory ->
+                            onRequestNotificationPermission()
+                            wifiDirectory = directory
+                        },
                         onExportFile = exportFile,
                         onShareFile = fileTransfers::share,
                     )
@@ -219,17 +244,9 @@ fun PrivatePlayerRoot(
             WifiImportSheet(directory = directory, onDismiss = { wifiDirectory = null }, viewModel = imports)
         }
         if (showImports) {
-            ImportTasksDialog(
-                state = importState,
-                notices = externalNotices,
-                onDismiss = {
-                    externalIntents.dismissImportTasks()
-                    imports.dismissNotices()
-                },
-                onCancel = { id -> externalIntents.forgetTask(id); imports.cancel(id) },
-                onRetry = imports::retry,
-                onRemove = { id -> imports.remove(id, externalIntents::forgetTask) },
-                onDiscardLocal = { id -> imports.discardLocalTask(id, externalIntents::forgetTask) },
+            ImportTasksDialogHost(
+                imports = imports,
+                externalIntents = externalIntents,
             )
         }
         if (transfer.exporting) ExportProgressDialog(transfer, fileTransfers::cancelExport)
@@ -243,6 +260,44 @@ fun PrivatePlayerRoot(
             )
         }
     }
+}
+
+/** 独立收集是否有可操作任务，隔离导入字节进度高频变化对根级 NavHost 的重组。 */
+@Composable
+private fun ImportTasksFab(
+    imports: ImportViewModel,
+    onClick: () -> Unit,
+) {
+    val hasTasks by imports.hasActionableTasks.collectAsStateWithLifecycle()
+    if (hasTasks) {
+        ExtendedFloatingActionButton(
+            onClick = onClick,
+            icon = { Icon(Icons.Outlined.Upload, contentDescription = null) },
+            text = { Text(stringResource(R.string.app_import_tasks)) },
+        )
+    }
+}
+
+/** 仅在弹窗打开时订阅任务明细与通知，关闭后零重组开销。 */
+@Composable
+private fun ImportTasksDialogHost(
+    imports: ImportViewModel,
+    externalIntents: ExternalIntentViewModel,
+) {
+    val importState by imports.uiState.collectAsStateWithLifecycle()
+    val externalNotices by externalIntents.notices.collectAsStateWithLifecycle()
+    ImportTasksDialog(
+        state = importState,
+        notices = externalNotices,
+        onDismiss = {
+            externalIntents.dismissImportTasks()
+            imports.dismissNotices()
+        },
+        onCancel = { id -> externalIntents.forgetTask(id); imports.cancel(id) },
+        onRetry = imports::retry,
+        onRemove = { id -> imports.remove(id, externalIntents::forgetTask) },
+        onDiscardLocal = { id -> imports.discardLocalTask(id, externalIntents::forgetTask) },
+    )
 }
 
 @Composable
