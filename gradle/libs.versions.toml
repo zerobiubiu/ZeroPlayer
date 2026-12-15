@@ -3,7 +3,7 @@
 # Gradle 9.6.0 / build-tools 36.0.0 / JDK 17+.
 agp = "9.5.1"
 kotlin = "2.2.10"
-ksp = "2.3.13"
+ksp = "2.3.14"
 
 # AndroidX / Compose
 composeBom = "2026.09.00"
@@ -52,7 +52,6 @@ compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling
 compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
 compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
-compose-material3-window-size = { group = "androidx.compose.material3", name = "material3-window-size-class" }
 compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 
@@ -79,7 +78,6 @@ androidx-hilt-navigation-compose = { group = "androidx.hilt", name = "hilt-navig
 
 # coil
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
-coil-video = { group = "io.coil-kt.coil3", name = "coil-video", version.ref = "coil" }
 
 # saf document helpers
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }

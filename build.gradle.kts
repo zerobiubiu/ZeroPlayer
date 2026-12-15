@@ -1,4 +1,6 @@
+import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.android.build.api.variant.LibraryAndroidComponentsExtension
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     alias(libs.plugins.android.application) apply false
@@ -22,39 +24,60 @@ allprojects {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
     }
+    tasks.withType<KotlinCompile>().configureEach {
+        compilerOptions.freeCompilerArgs.add("-Xannotation-default-target=param-property")
+    }
 }
 
-// 这两个模块曾成功缓存不含 Hilt 注册信息的 KSP 输出。两份聚合标记分别供
-// ActivityRetained / ViewModel 组件发现 key 和 binding；少一份就不能交给 app 打包。
-mapOf(
-    ":feature:settings" to "com.privateplayer.feature.settings.SettingsViewModel",
-    ":feature:player" to "com.privateplayer.feature.player.PlayerViewModel",
-).forEach { (projectPath, viewModel) ->
-    val feature = project(projectPath)
-    feature.pluginManager.withPlugin("com.android.library") {
-        feature.extensions.getByType<LibraryAndroidComponentsExtension>().onVariants { variant ->
-            val prefix = "_${viewModel.replace('.', '_')}_HiltModules"
-            val markers = listOf("KeyModule", "BindsModule").associateWith { role ->
-                feature.layout.buildDirectory.file("generated/ksp/${variant.name}/java/hilt_aggregated_deps/${prefix}_$role.java")
+// 覆盖全部含 @HiltViewModel 的模块：KSP 必须为每个 ViewModel 生成 KeyModule 与 BindsModule 两份聚合标记，
+// 防止并行编译或损坏的构建缓存静默漏掉 Hilt 绑定。
+val requiredHiltViewModels = mapOf(
+    ":feature:home" to listOf("com.privateplayer.feature.home.HomeViewModel"),
+    ":feature:detail" to listOf("com.privateplayer.feature.detail.MediaDetailViewModel"),
+    ":feature:importer" to listOf("com.privateplayer.feature.importer.ImportViewModel"),
+    ":feature:player" to listOf("com.privateplayer.feature.player.PlayerViewModel"),
+    ":feature:settings" to listOf("com.privateplayer.feature.settings.SettingsViewModel"),
+    ":app" to listOf(
+        "com.privateplayer.media.AppViewModel",
+        "com.privateplayer.media.ExternalIntentViewModel",
+        "com.privateplayer.media.FileTransferViewModel",
+    ),
+)
+
+requiredHiltViewModels.forEach { (projectPath, viewModels) ->
+    val targetProject = project(projectPath)
+    fun registerGate(variantName: String, producer: String, consumer: String) {
+        val markers = viewModels.flatMap { vm ->
+            val prefix = "_${vm.replace('.', '_')}_HiltModules"
+            listOf("KeyModule", "BindsModule").map { role ->
+                "${vm.substringAfterLast('.')}_$role" to
+                    targetProject.layout.buildDirectory.file("generated/ksp/$variantName/java/hilt_aggregated_deps/${prefix}_$role.java")
             }
-            val producer = variant.computeTaskName("ksp", "Kotlin")
-            val consumer = variant.computeTaskName("compile", "Kotlin")
-            feature.tasks.matching { it.name == producer }.configureEach {
-                // 新输入隔离旧缓存；生成不完整时任务失败，不会再发布坏缓存条目。
-                inputs.property("requiredHiltViewModel", viewModel)
-                doLast("verifyHiltViewModelBindings") {
-                    for (marker in markers.values) {
-                        val file = marker.get().asFile
-                        check(file.isFile && file.length() > 0) { "Hilt 未生成 $viewModel 的注册标记：$file" }
-                    }
+        }
+        targetProject.tasks.matching { it.name == producer }.configureEach {
+            inputs.property("requiredHiltViewModels", viewModels)
+            doLast("verifyHiltViewModelBindings") {
+                for ((label, marker) in markers) {
+                    val file = marker.get().asFile
+                    check(file.isFile && file.length() > 0) { "Hilt 未生成 $label 的注册标记：$file" }
                 }
             }
-            feature.tasks.matching { it.name == consumer }.configureEach {
-                // FROM-CACHE / NO-SOURCE 不执行生产者的 doLast；编译输入也必须实际存在。
-                markers.forEach { (role, marker) ->
-                    inputs.file(marker).withPropertyName("hiltViewModel$role").withPathSensitivity(PathSensitivity.RELATIVE)
-                }
+        }
+        targetProject.tasks.matching { it.name == consumer }.configureEach {
+            markers.forEach { (label, marker) ->
+                inputs.file(marker).withPropertyName("hiltViewModel_$label").withPathSensitivity(PathSensitivity.RELATIVE)
             }
+        }
+    }
+
+    targetProject.pluginManager.withPlugin("com.android.library") {
+        targetProject.extensions.getByType<LibraryAndroidComponentsExtension>().onVariants { variant ->
+            registerGate(variant.name, variant.computeTaskName("ksp", "Kotlin"), variant.computeTaskName("compile", "Kotlin"))
+        }
+    }
+    targetProject.pluginManager.withPlugin("com.android.application") {
+        targetProject.extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { variant ->
+            registerGate(variant.name, variant.computeTaskName("ksp", "Kotlin"), variant.computeTaskName("compile", "Kotlin"))
         }
     }
 }

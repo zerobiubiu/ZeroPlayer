@@ -1,7 +1,7 @@
 # 0006 并行构建成功但设置页缺少 Hilt 绑定
 
-状态：设置闪退已在 1.2.3（10203）修复；上游 KSP 修复尚未经本项目验证。
-影响范围：`:feature:settings`、`:feature:player` 的 KSP 输出与调试 APK 中的 Hilt 注册。
+状态：设置闪退已在 1.2.3（10203）通过门禁兜底；1.5.0（10500）已升级至 KSP `2.3.14` 并将 Hilt 注册门禁覆盖至全部 6 个 ViewModel 模块，默认并行构建实测通过（真机导航回归待后续补齐）。
+影响范围：`:feature:home`、`:feature:detail`、`:feature:importer`、`:feature:player`、`:feature:settings`、`:app` 的 KSP 输出与 APK 中的 Hilt 注册。
 
 ## 本项目已证实什么
 

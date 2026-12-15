@@ -27,4 +27,6 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(project(":core:common"))
     implementation(project(":domain"))
+
+    testImplementation(libs.junit)
 }

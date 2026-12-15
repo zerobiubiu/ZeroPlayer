@@ -1,3 +1,4 @@
+import java.io.StringReader
 import java.util.Properties
 
 plugins {
@@ -17,14 +18,13 @@ plugins {
 val releaseVersionName = providers.gradleProperty("versionName").orNull
 val releaseVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
 
-val signingProperties = Properties()
-rootProject.file("keystore.properties")
-    .takeIf { it.exists() }
-    ?.inputStream()
-    ?.use { signingProperties.load(it) }
+val signingProperties = Properties().apply {
+    val content = providers.fileContents(rootProject.layout.projectDirectory.file("keystore.properties")).asText.orNull
+    if (content != null) load(StringReader(content))
+}
 
 fun signingValue(property: String, environment: String): String? =
-    signingProperties.getProperty(property) ?: System.getenv(environment)
+    signingProperties.getProperty(property) ?: providers.environmentVariable(environment).orNull
 
 val signingStorePath = signingValue("storeFile", "ZEROPLAYER_STORE_FILE")
 val signingStorePassword = signingValue("storePassword", "ZEROPLAYER_STORE_PASSWORD")
@@ -42,15 +42,15 @@ android {
         minSdk = 26
         targetSdk = 37
         // 默认版本也按 major*10000 + minor*100 + patch 编码，标签构建可以覆盖。
-        versionCode = releaseVersionCode ?: 10401
-        versionName = releaseVersionName ?: "1.4.1"
+        versionCode = releaseVersionCode ?: 10500
+        versionName = releaseVersionName ?: "1.5.0"
         ndk {
             abiFilters += "arm64-v8a"
         }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("core/database/schemas"))
+    sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("core/database/schemas").path)
 
     buildFeatures {
         compose = true
@@ -69,7 +69,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
@@ -138,6 +139,7 @@ dependencies {
     implementation(project(":feature:settings"))
 
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)
