@@ -75,6 +75,7 @@
 | [0041](changes/0041-draft-native-relink.md) | 正式发行改为草稿与终审两步；提供原生对应源码、静态库、JNI 对象及可重链接材料 |
 | [0042](changes/0042-cinema-prism-launcher-icon.md) | 启动图标更换为「分光棱镜」原生矢量，支持浅色冷月瓷底与夜间黑曜暗底及单色主题层 |
 | [0043](changes/0043-comprehensive-player-optimization.md) | 1.5.0 全链路优化：播放内核与 Media3、倍速剩余时间、增强外部字幕与实时调节、定时关闭、首页排序/搜索/进度百分比、存储与 Wi-Fi 优化、R8 裁剪及 KSP 2.3.14 升级 |
+| [0044](changes/0044-wifi-web-ui-redesign.md) | 1.5.1 Wi-Fi 导入 Web UI 重设计：分光棱镜品牌、深浅手动主题、文件类型图标、搜索与排序、浮动管理菜单、全窗口拖放、上传速率与可用空间展示 |
 
 ### troubleshooting/（长期可复现的问题）
 

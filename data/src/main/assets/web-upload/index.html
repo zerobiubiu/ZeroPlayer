@@ -7,89 +7,204 @@
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
-  <title>文件传输 - ZeroPlayer</title>
+  <title>Wi-Fi 文件传输 - ZeroPlayer</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='28 24 56 60'%3E%3Cpath fill='%23231a48' d='M40.5 78.08A3.2 3.2 0 0 1 35.7 75.3V48.28a1.8 1.8 0 0 1 2.7-1.56l9.6 5.54a1.8 1.8 0 0 1 .9 1.56v18.36a1.8 1.8 0 0 1-.9 1.56Z'/%3E%3Cpath fill='%235b4bce' d='M35.7 32.7a3.2 3.2 0 0 1 4.8-2.77l23.4 13.51a1.8 1.8 0 0 1 0 3.12l-9.6 5.54a1.8 1.8 0 0 1-1.8 0L36.6 42.92a1.8 1.8 0 0 1-.9-1.56Z'/%3E%3Cpath fill='%23eba524' d='M77.4 51.23a3.2 3.2 0 0 1 0 5.54L54 70.28a1.8 1.8 0 0 1-2.7-1.56V57.64a1.8 1.8 0 0 1 .9-1.56l15.9-9.18a1.8 1.8 0 0 1 1.8 0Z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳转到主要内容</a>
+
   <header class="site-header">
     <div class="header-inner">
       <div class="brand">
-        <svg class="brand-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"></circle>
-          <path d="M10 8.3v7.4l5.8-3.7L10 8.3Z" fill="currentColor"></path>
-        </svg>
-        <span>ZeroPlayer</span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="brand-icon" viewBox="28 24 56 60" fill="none">
+            <path class="prism-base" d="M 40.5 78.076 A 3.2 3.2 0 0 1 35.7 75.304 L 35.7 48.284 A 1.8 1.8 0 0 1 38.4 46.725 L 48 52.268 A 1.8 1.8 0 0 1 48.9 53.827 L 48.9 72.187 A 1.8 1.8 0 0 1 48 73.745 Z"/>
+            <path class="prism-violet" d="M 35.7 32.696 A 3.2 3.2 0 0 1 40.5 29.924 L 63.9 43.434 A 1.8 1.8 0 0 1 63.9 46.552 L 54.3 52.095 A 1.8 1.8 0 0 1 52.5 52.095 L 36.6 42.915 A 1.8 1.8 0 0 1 35.7 41.356 Z"/>
+            <path class="prism-amber" d="M 77.4 51.229 A 3.2 3.2 0 0 1 77.4 56.771 L 54 70.281 A 1.8 1.8 0 0 1 51.3 68.722 L 51.3 57.637 A 1.8 1.8 0 0 1 52.2 56.078 L 68.1 46.899 A 1.8 1.8 0 0 1 69.9 46.899 Z"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-name">ZeroPlayer</span>
+          <span class="brand-subtitle">Wi-Fi 文件传输</span>
+        </div>
       </div>
-      <span id="connection-status" class="connection-status" role="status" aria-live="polite">正在连接</span>
+
+      <div class="header-meta">
+        <span id="storage-badge" class="status-pill storage-pill" hidden>
+          <svg class="pill-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="14" height="12" rx="2.5"/>
+            <path d="M3 11.5h14M13.5 13.75h.01"/>
+          </svg>
+          <span id="storage-free-text"></span>
+        </span>
+        <span id="connection-status" class="status-pill connection-status" role="status" aria-live="polite">正在连接</span>
+        <button id="theme-toggle" class="icon-button" type="button" aria-label="切换浅色或深色主题" title="切换主题">
+          <svg class="theme-icon theme-icon-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="10" cy="10" r="3.5"/>
+            <path d="M10 2.5v1.6M10 15.9v1.6M2.5 10h1.6M15.9 10h1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1"/>
+          </svg>
+          <svg class="theme-icon theme-icon-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15.8 12.6A6.5 6.5 0 0 1 7.4 4.2a6.5 6.5 0 1 0 8.4 8.4Z"/>
+          </svg>
+        </button>
+      </div>
     </div>
   </header>
 
   <main id="main" class="page">
-    <h1>Wi-Fi 文件传输</h1>
-    <p id="connection-error" class="message message-error" role="alert" hidden>连接已断开。请检查网络和手机上的文件服务。</p>
-    <noscript><p class="message message-error">此页面需要启用 JavaScript 才能传输和管理文件。</p></noscript>
+    <h1 class="visually-hidden">Wi-Fi 文件传输</h1>
+
+    <div id="connection-error" class="banner banner-error" role="alert" hidden>
+      <svg class="banner-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="10" cy="10" r="7.5"/>
+        <path d="M10 6.5v4.2M10 13.4h.01"/>
+      </svg>
+      <p>连接已断开。请检查局域网连接与手机上的 Wi-Fi 文件服务状态。</p>
+    </div>
+    <noscript>
+      <div class="banner banner-error">
+        <p>此页面需要启用 JavaScript 才能传输和管理文件。</p>
+      </div>
+    </noscript>
 
     <div class="workspace">
-      <section class="upload-section" aria-labelledby="upload-title">
-        <h2 id="upload-title" tabindex="-1">上传到手机</h2>
-        <div class="destination">
-          <span>保存到</span>
-          <bdi id="upload-path">正在读取目录…</bdi>
-          <a href="#files-title">浏览目录</a>
-        </div>
-        <div id="drop-zone" class="drop-zone">
-          <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 15V3m-4.5 4.5L12 3l4.5 4.5M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/>
-          </svg>
-          <div class="drop-copy">
-            <input id="file-input" class="visually-hidden" type="file" multiple disabled aria-describedby="upload-hint">
-            <label id="choose-files" class="button button-primary" for="file-input">选择文件</label>
-            <span id="upload-hint">支持多选<span class="drag-hint">或拖放</span></span>
+      <section class="panel upload-section" aria-labelledby="upload-title">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 id="upload-title" tabindex="-1">上传到手机</h2>
+            <p class="panel-caption">直接传输视频、字幕或任意文件至私有目录</p>
           </div>
         </div>
 
-        <section id="queue-panel" aria-labelledby="queue-title" hidden>
+        <div class="destination">
+          <svg class="destination-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.75 5.75A1.75 1.75 0 0 1 4.5 4h3.1c.46 0 .9.2 1.2.54l1.05 1.18c.3.34.74.53 1.2.53h4.45a1.75 1.75 0 0 1 1.75 1.75v6.25A1.75 1.75 0 0 1 15.5 16h-11a1.75 1.75 0 0 1-1.75-1.75V5.75Z"/>
+          </svg>
+          <div class="destination-body">
+            <span class="destination-label">保存到</span>
+            <bdi id="upload-path">正在读取目录…</bdi>
+          </div>
+          <a class="destination-link" href="#files-title">浏览目录</a>
+        </div>
+
+        <div id="drop-zone" class="drop-zone">
+          <div class="upload-icon-badge" aria-hidden="true">
+            <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 15V4m-4.5 4.5L12 4l4.5 4.5M4 15v3.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V15"/>
+            </svg>
+          </div>
+          <div class="drop-copy">
+            <input id="file-input" class="visually-hidden" type="file" multiple disabled aria-describedby="upload-hint">
+            <label id="choose-files" class="button button-primary" for="file-input">选择文件</label>
+            <span id="upload-hint">支持多选<span class="drag-hint">，或将文件拖放到此处</span></span>
+          </div>
+        </div>
+
+        <section id="queue-panel" class="queue-panel" aria-labelledby="queue-title" hidden>
           <div class="queue-heading">
             <div>
               <h3 id="queue-title">传输队列</h3>
               <p id="queue-summary"></p>
             </div>
-            <button id="clear-finished" class="button button-quiet" type="button" hidden>清除已结束</button>
+            <button id="clear-finished" class="button button-quiet button-sm" type="button" hidden>清除已结束</button>
           </div>
           <div class="actions">
             <button id="start-uploads" class="button button-primary" type="button" hidden>开始上传</button>
             <button id="cancel-upload" class="button button-secondary" type="button" hidden>取消当前传输</button>
-            <button id="clear-pending" class="button button-quiet" type="button" hidden>清空待上传</button>
+            <button id="clear-pending" class="button button-quiet button-sm" type="button" hidden>清空待上传</button>
           </div>
           <ol id="queue-list" class="queue-list" aria-labelledby="queue-title"></ol>
         </section>
+
         <p id="queue-hint" class="hint" role="status" hidden></p>
-        <aside class="notice" aria-label="网络提示">HTTP 明文传输，无需登录。仅在可信网络使用，能连接的设备可读写和删除文件。</aside>
+
+        <aside class="notice" aria-label="网络提示">
+          <svg class="notice-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 3.2 2.9 15.6a1.1 1.1 0 0 0 .95 1.65h12.3a1.1 1.1 0 0 0 .95-1.65L10 3.2Z"/>
+            <path d="M10 8v3.5M10 14h.01"/>
+          </svg>
+          <span>HTTP 明文传输，无需登录。仅在可信网络使用，能连接的设备可读写和删除文件。</span>
+        </aside>
       </section>
 
-      <section class="files-section" aria-labelledby="files-title">
-        <div class="section-heading">
-          <h2 id="files-title" tabindex="-1">手机文件</h2>
+      <section class="panel files-section" aria-labelledby="files-title">
+        <div class="panel-header section-heading">
+          <div class="panel-title-row">
+            <h2 id="files-title" tabindex="-1">手机文件</h2>
+            <span id="files-count" class="count-badge" hidden></span>
+          </div>
           <div class="section-actions">
-            <button id="create-folder" class="button button-secondary" type="button" disabled>新建文件夹</button>
-            <button id="refresh-files" class="button button-quiet" type="button">刷新</button>
+            <button id="create-folder" class="button button-secondary button-sm" type="button" disabled>
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.75 5.75A1.75 1.75 0 0 1 4.5 4h3.1c.46 0 .9.2 1.2.54l1.05 1.18c.3.34.74.53 1.2.53h4.45a1.75 1.75 0 0 1 1.75 1.75v6.25A1.75 1.75 0 0 1 15.5 16h-11a1.75 1.75 0 0 1-1.75-1.75V5.75Z"/>
+                <path d="M10 8.5v4.5M7.75 10.75h4.5"/>
+              </svg>
+              <span>新建文件夹</span>
+            </button>
+            <button id="refresh-files" class="button button-quiet button-sm" type="button">
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16.25 10a6.25 6.25 0 1 1-1.6-4.18"/>
+                <path d="M16.25 3.75v2.75H13.5"/>
+              </svg>
+              <span>刷新</span>
+            </button>
           </div>
         </div>
-        <nav aria-label="当前目录"><ol id="breadcrumbs" class="breadcrumbs"></ol></nav>
+
+        <nav class="breadcrumbs-bar" aria-label="当前目录">
+          <ol id="breadcrumbs" class="breadcrumbs"></ol>
+        </nav>
+
+        <div class="files-toolbar">
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="9" cy="9" r="5.5"/>
+              <path d="m13.2 13.2 3.3 3.3"/>
+            </svg>
+            <label class="visually-hidden" for="files-search">筛选当前目录文件</label>
+            <input id="files-search" class="search-input" type="search" placeholder="搜索当前目录…" autocomplete="off">
+            <button id="files-search-clear" class="search-clear" type="button" aria-label="清除搜索" hidden>×</button>
+          </div>
+          <label class="sort-control">
+            <span class="visually-hidden">排序方式</span>
+            <select id="files-sort" class="sort-select" aria-label="排序方式">
+              <option value="name-asc">名称 A-Z</option>
+              <option value="name-desc">名称 Z-A</option>
+              <option value="modified-desc">最新修改</option>
+              <option value="size-desc">文件最大</option>
+              <option value="size-asc">文件最小</option>
+            </select>
+          </label>
+        </div>
+
         <a class="return-upload" href="#upload-title">返回上传</a>
         <p id="files-state" class="list-state" role="status">正在读取目录…</p>
         <ul id="files-list" class="entry-list" aria-label="当前目录内容"></ul>
       </section>
     </div>
+
     <p id="announcement" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
   </main>
 
+  <div id="window-drop-overlay" class="window-drop-overlay" hidden aria-hidden="true">
+    <div class="window-drop-card">
+      <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 15V4m-4.5 4.5L12 4l4.5 4.5M4 15v3.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V15"/>
+      </svg>
+      <p>松开即可添加到上传队列</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden aria-hidden="true"></div>
+
   <dialog id="action-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-description">
     <form id="action-form">
-      <h2 id="dialog-title"></h2>
-      <p id="dialog-description" class="dialog-description"></p>
+      <div class="dialog-header">
+        <h2 id="dialog-title"></h2>
+        <p id="dialog-description" class="dialog-description"></p>
+      </div>
       <div id="dialog-fields" class="dialog-fields"></div>
       <p id="dialog-error" class="dialog-error" role="alert" hidden></p>
       <div class="dialog-actions">

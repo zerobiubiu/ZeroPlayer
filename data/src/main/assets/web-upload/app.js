@@ -5,6 +5,13 @@
   const ui = {
     connectionStatus: byId("connection-status"),
     connectionError: byId("connection-error"),
+    storageBadge: byId("storage-badge"),
+    storageFreeText: byId("storage-free-text"),
+    themeToggle: byId("theme-toggle"),
+    filesCount: byId("files-count"),
+    filesSearch: byId("files-search"),
+    filesSearchClear: byId("files-search-clear"),
+    filesSort: byId("files-sort"),
     filesState: byId("files-state"),
     filesList: byId("files-list"),
     breadcrumbs: byId("breadcrumbs"),
@@ -12,6 +19,7 @@
     refreshFiles: byId("refresh-files"),
     uploadPath: byId("upload-path"),
     dropZone: byId("drop-zone"),
+    windowDropOverlay: byId("window-drop-overlay"),
     fileInput: byId("file-input"),
     chooseFiles: byId("choose-files"),
     startUploads: byId("start-uploads"),
@@ -22,6 +30,7 @@
     queueSummary: byId("queue-summary"),
     queuePanel: byId("queue-panel"),
     queueList: byId("queue-list"),
+    toast: byId("toast"),
     announcement: byId("announcement"),
     dialog: byId("action-dialog"),
     form: byId("action-form"),
@@ -34,10 +43,19 @@
   };
 
   const taskStorageKey = "zeroplayer-upload-tasks-v1";
+  const themeStorageKey = "zeroplayer-web-theme-v1";
+  const sortStorageKey = "zeroplayer-web-sort-v1";
   const terminalStates = new Set(["completed", "failed", "canceled", "unknown"]);
+  const videoExtensions = new Set(["mp4", "mkv", "mov", "webm", "avi", "flv", "ts", "m4v", "wmv", "3gp", "rmvb", "m2ts", "mpg", "mpeg"]);
+  const subtitleExtensions = new Set(["srt", "ass", "ssa", "vtt", "sub", "sbv", "lrc", "smi", "sami", "ttml", "sup", "idx"]);
+  const audioExtensions = new Set(["mp3", "flac", "aac", "wav", "ogg", "m4a", "opus", "wma"]);
+  const imageExtensions = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heic"]);
   const queue = [];
   let currentPath = "";
   let requestedPath = "";
+  let currentEntries = [];
+  let searchQuery = "";
+  let sortMode = "name-asc";
   let pathReady = false;
   let configLoaded = false;
   let filesLoading = false;
@@ -49,6 +67,8 @@
   let dialogPending = false;
   let dialogGeneration = 0;
   let dialogTrigger = null;
+  let toastTimer = null;
+  let windowDragDepth = 0;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -57,8 +77,103 @@
     return node;
   }
 
-  function announce(message) {
+  const svgNs = "http://www.w3.org/2000/svg";
+  function makeSvgIcon(paths, viewBox = "0 0 20 20") {
+    const svg = document.createElementNS(svgNs, "svg");
+    svg.setAttribute("viewBox", viewBox);
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.6");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    for (const d of paths) {
+      const path = document.createElementNS(svgNs, "path");
+      path.setAttribute("d", d);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  const iconPathsByKind = {
+    folder: ["M2.75 5.75A1.75 1.75 0 0 1 4.5 4h3.1c.46 0 .9.2 1.2.54l1.05 1.18c.3.34.74.53 1.2.53h4.45a1.75 1.75 0 0 1 1.75 1.75v6.25A1.75 1.75 0 0 1 15.5 16h-11a1.75 1.75 0 0 1-1.75-1.75V5.75Z"],
+    video: ["M3.5 5.5A1.75 1.75 0 0 1 5.25 3.75h9.5A1.75 1.75 0 0 1 16.5 5.5v9a1.75 1.75 0 0 1-1.75 1.75h-9.5A1.75 1.75 0 0 1 3.5 14.5v-9Z", "m8.5 7.4 4 2.6-4 2.6V7.4Z"],
+    subtitle: ["M3.5 5.25A1.75 1.75 0 0 1 5.25 3.5h9.5A1.75 1.75 0 0 1 16.5 5.25v9.5a1.75 1.75 0 0 1-1.75 1.75h-9.5A1.75 1.75 0 0 1 3.5 14.75v-9.5Z", "M6.5 11.5h3.5M11.5 11.5h2M6.5 13.75h2.25M10.25 13.75h3.25"],
+    audio: ["M8 14.25a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z", "M16 12.75a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z", "M8 14.25V5.75l8-1.5v8.5"],
+    image: ["M3.5 5.25A1.75 1.75 0 0 1 5.25 3.5h9.5A1.75 1.75 0 0 1 16.5 5.25v9.5a1.75 1.75 0 0 1-1.75 1.75h-9.5A1.75 1.75 0 0 1 3.5 14.75v-9.5Z", "m5.5 13.5 3-3.25 2.25 2.25 2-2.25 1.75 2", "M7.5 7.5h.01"],
+    file: ["M5.5 3.5h6l3.5 3.5v9.5a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 16.5V5A1.5 1.5 0 0 1 5.5 3.5Z", "M11.5 3.5V7H15"],
+    up: ["M10 15V5", "m5.5 9.5 4.5-4.5 4.5 4.5"],
+  };
+
+  function classifyEntryKind(entry) {
+    if (entry.type === "directory") return "folder";
+    if (entry.isVideo === true) return "video";
+    const dot = entry.name.lastIndexOf(".");
+    if (dot < 0) return "file";
+    const ext = entry.name.slice(dot + 1).toLowerCase();
+    if (videoExtensions.has(ext)) return "video";
+    if (subtitleExtensions.has(ext)) return "subtitle";
+    if (audioExtensions.has(ext)) return "audio";
+    if (imageExtensions.has(ext)) return "image";
+    return "file";
+  }
+
+  function showToast(message) {
+    if (!ui.toast || !message) return;
+    ui.toast.textContent = message;
+    ui.toast.hidden = false;
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      ui.toast.hidden = true;
+      toastTimer = null;
+    }, 2600);
+  }
+
+  function announce(message, withToast = false) {
     ui.announcement.textContent = message;
+    if (withToast) showToast(message);
+  }
+
+  // 主题初始化与手动切换（优先用户记忆，默认跟随系统）
+  function isEffectiveDark() {
+    const attr = document.documentElement.dataset.theme;
+    if (attr === "dark") return true;
+    if (attr === "light") return false;
+    return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+
+  function initTheme() {
+    try {
+      const saved = localStorage.getItem(themeStorageKey);
+      if (saved === "light" || saved === "dark") {
+        document.documentElement.dataset.theme = saved;
+      }
+    } catch {
+      // 忽略受限环境下的 localStorage 异常
+    }
+  }
+
+  function toggleTheme() {
+    const next = isEffectiveDark() ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem(themeStorageKey, next);
+    } catch {
+      // 忽略存储异常
+    }
+    showToast(next === "dark" ? "已切换为深色主题" : "已切换为浅色主题");
+  }
+
+  function initSort() {
+    try {
+      const saved = localStorage.getItem(sortStorageKey);
+      if (saved && ui.filesSort && Array.from(ui.filesSort.options).some((opt) => opt.value === saved)) {
+        sortMode = saved;
+        ui.filesSort.value = saved;
+      }
+    } catch {
+      // 忽略存储异常
+    }
   }
 
   function setConnection(connected) {
@@ -66,6 +181,15 @@
     ui.connectionStatus.dataset.connected = String(connected);
     ui.connectionStatus.textContent = connected ? "已连接" : "未连接";
     ui.connectionError.hidden = connected;
+  }
+
+  function updateStorageBadge(freeBytes) {
+    if (!ui.storageBadge || !ui.storageFreeText) return;
+    const value = Number(freeBytes);
+    if (Number.isFinite(value) && value >= 0) {
+      ui.storageFreeText.textContent = `可用 ${formatBytes(value)}`;
+      ui.storageBadge.hidden = false;
+    }
   }
 
   function url(path, parameters) {
@@ -133,7 +257,7 @@
   const dateFormatter = typeof Intl !== "undefined" && Intl.DateTimeFormat
     ? new Intl.DateTimeFormat("zh-CN", {
       year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+      hour: "2-digit", minute: "2-digit", hour12: false,
     })
     : null;
 
@@ -141,7 +265,7 @@
     if (value === null || value === undefined || value === "") return "修改时间未知";
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "修改时间未知";
-    return `修改于 ${dateFormatter ? dateFormatter.format(date) : date.toLocaleString("zh-CN")}`;
+    return dateFormatter ? dateFormatter.format(date) : date.toLocaleString("zh-CN");
   }
 
   function displayPath(path) {
@@ -203,16 +327,32 @@
     ui.uploadPath.textContent = displayPath(path);
   }
 
+  function closeOpenMenus(except = null) {
+    const menus = ui.filesList.querySelectorAll("details.entry-management[open]");
+    menus.forEach((menu) => {
+      if (menu !== except) menu.open = false;
+    });
+  }
+
   function entryAction(label, entry, handler, className = "button button-quiet") {
     const button = element("button", className, label);
     button.type = "button";
     button.setAttribute("aria-label", `${label}：${entry.name}`);
-    button.addEventListener("click", handler);
+    button.addEventListener("click", () => {
+      closeOpenMenus();
+      handler();
+    });
     return button;
   }
 
   function makeEntry(entry) {
     const item = element("li", "entry-item");
+    const main = element("div", "entry-main");
+    const kind = classifyEntryKind(entry);
+    const iconBox = element("span", "entry-icon");
+    iconBox.dataset.kind = kind;
+    iconBox.append(makeSvgIcon(iconPathsByKind[kind] || iconPathsByKind.file));
+
     const info = element("div", "entry-info");
     const name = element(entry.type === "directory" ? "button" : "span", "entry-name");
     if (entry.type === "directory") {
@@ -221,10 +361,14 @@
       name.addEventListener("click", () => loadFiles(entry.path));
     }
     name.append(element("bdi", "", entry.name));
+
     const meta = element("p", "entry-meta");
-    const kind = entry.type === "directory" ? "文件夹" : `文件 · ${formatBytes(entry.size)}`;
-    meta.textContent = `${kind} · ${formatDate(entry.modifiedAt)}`;
+    const kindLabel = entry.type === "directory"
+      ? "文件夹"
+      : `${kind === "video" ? "视频" : kind === "subtitle" ? "字幕" : kind === "audio" ? "音频" : kind === "image" ? "图片" : "文件"} · ${formatBytes(entry.size)}`;
+    meta.textContent = `${kindLabel} · ${formatDate(entry.modifiedAt)}`;
     info.append(name, meta);
+    main.append(iconBox, info);
 
     const tools = element("div", "entry-tools");
     if (entry.type === "file") {
@@ -234,17 +378,20 @@
       tools.append(download);
     }
     const management = element("details", "entry-management");
+    management.addEventListener("toggle", () => {
+      if (management.open) closeOpenMenus(management);
+    });
     const toggle = element("summary", "", "管理");
     toggle.setAttribute("aria-label", `管理：${entry.name}`);
     const actions = element("div", "entry-actions");
     actions.append(
       entryAction("重命名", entry, () => renameEntry(entry)),
       entryAction("移动", entry, () => moveEntry(entry)),
-      entryAction("删除", entry, () => deleteEntry(entry)),
+      entryAction("删除", entry, () => deleteEntry(entry), "button button-danger-quiet"),
     );
     management.append(toggle, actions);
     tools.append(management);
-    item.append(info, tools);
+    item.append(main, tools);
     return item;
   }
 
@@ -267,6 +414,30 @@
     }, 400);
   }
 
+  function sortEntries(entries) {
+    const list = entries.slice();
+    list.sort((left, right) => {
+      const leftIsDir = left.type === "directory";
+      const rightIsDir = right.type === "directory";
+      if (leftIsDir !== rightIsDir) return leftIsDir ? -1 : 1;
+      const nameAsc = left.name.localeCompare(right.name, "zh-CN", { numeric: true, sensitivity: "base" });
+      switch (sortMode) {
+        case "name-desc":
+          return -nameAsc;
+        case "modified-desc":
+          return (Number(right.modifiedAt) || 0) - (Number(left.modifiedAt) || 0) || nameAsc;
+        case "size-desc":
+          return leftIsDir ? nameAsc : (Number(right.size) || 0) - (Number(left.size) || 0) || nameAsc;
+        case "size-asc":
+          return leftIsDir ? nameAsc : (Number(left.size) || 0) - (Number(right.size) || 0) || nameAsc;
+        case "name-asc":
+        default:
+          return nameAsc;
+      }
+    });
+    return list;
+  }
+
   function renderDirectoryEntries(entries) {
     ui.filesList.replaceChildren();
     let rendered = 0;
@@ -276,8 +447,8 @@
       slice.forEach((entry) => fragment.append(makeEntry(entry)));
       rendered += slice.length;
       if (rendered < entries.length) {
-        const moreRow = element("li", "entry-item");
-        const moreBtn = element("button", "button button-secondary", `显示更多（剩余 ${entries.length - rendered} 项）`);
+        const moreRow = element("li", "entry-item entry-more-row");
+        const moreBtn = element("button", "button button-secondary button-sm", `显示更多（剩余 ${entries.length - rendered} 项）`);
         moreBtn.type = "button";
         moreBtn.addEventListener("click", () => {
           moreRow.remove();
@@ -291,10 +462,41 @@
     if (entries.length > 0) appendBatch();
   }
 
+  function renderVisibleDirectory() {
+    const trimmed = searchQuery.trim().toLowerCase();
+    const filtered = trimmed
+      ? currentEntries.filter((entry) => entry.name.toLowerCase().includes(trimmed))
+      : currentEntries;
+    const sorted = sortEntries(filtered);
+
+    if (ui.filesCount) {
+      if (currentEntries.length === 0) {
+        ui.filesCount.hidden = true;
+      } else {
+        ui.filesCount.hidden = false;
+        ui.filesCount.textContent = trimmed ? `${sorted.length} / ${currentEntries.length}` : `${currentEntries.length} 项`;
+      }
+    }
+
+    renderDirectoryEntries(sorted);
+    ui.filesState.dataset.error = "false";
+    if (sorted.length === 0) {
+      ui.filesState.hidden = false;
+      ui.filesState.textContent = trimmed ? `未找到包含“${searchQuery.trim()}”的项目` : "当前文件夹为空，可在左侧选择文件上传";
+    } else {
+      ui.filesState.hidden = true;
+    }
+  }
+
   async function loadFiles(path) {
     const sequence = ++filesSequence;
     requestedPath = path;
     filesLoading = true;
+    if (path !== currentPath && searchQuery) {
+      searchQuery = "";
+      if (ui.filesSearch) ui.filesSearch.value = "";
+      if (ui.filesSearchClear) ui.filesSearchClear.hidden = true;
+    }
     ui.filesState.hidden = false;
     ui.filesState.dataset.error = "false";
     ui.filesState.textContent = "正在读取文件…";
@@ -304,12 +506,11 @@
       if (!validListing(body)) throw new Error("设备返回了无法识别的文件列表");
       if (sequence !== filesSequence) return;
       currentPath = body.path;
+      currentEntries = body.entries;
       pathReady = true;
       const restoreFocus = ui.filesList.contains(document.activeElement) || ui.breadcrumbs.contains(document.activeElement);
       renderBreadcrumbs(currentPath);
-      renderDirectoryEntries(body.entries);
-      ui.filesState.hidden = body.entries.length !== 0;
-      ui.filesState.textContent = "目录为空";
+      renderVisibleDirectory();
       if (restoreFocus) ui.breadcrumbs.querySelector('[aria-current="page"]').focus();
     } catch (error) {
       if (sequence !== filesSequence) return;
@@ -319,10 +520,10 @@
       if (!pathReady) {
         ui.uploadPath.textContent = "未读取目录";
         if (path) {
-          const root = element("button", "button button-quiet", "打开根目录");
+          const root = element("button", "button button-quiet button-sm", "打开根目录");
           root.type = "button";
           root.addEventListener("click", () => loadFiles(""));
-          ui.filesState.append(root);
+          ui.filesState.append(" ", root);
         }
       }
     } finally {
@@ -341,6 +542,7 @@
     try {
       const config = await api("/api/config");
       if (typeof config.initialPath !== "string") throw new Error("设备没有返回有效的初始文件夹");
+      if (config.freeBytes !== undefined) updateStorageBadge(config.freeBytes);
       configLoaded = true;
       if (sequence !== filesSequence) return;
       await loadFiles(config.initialPath);
@@ -393,7 +595,7 @@
     let input;
     const generation = openDialog({
       title: "新建文件夹",
-      description: displayPath(parent),
+      description: `位于：${displayPath(parent)}`,
       submitLabel: "创建",
       submit: async () => {
         await api("/api/folders", { path: parent, name: input.value }, "POST");
@@ -452,17 +654,20 @@
     state.setAttribute("role", "status");
     const list = element("ul", "directory-list");
     list.setAttribute("aria-label", "可选的目标文件夹");
-    const retry = element("button", "button button-quiet", "重试读取文件夹");
+    const retry = element("button", "button button-quiet button-sm", "重试读取文件夹");
     retry.type = "button";
     retry.hidden = true;
-    let requestedPath = currentPath;
-    retry.addEventListener("click", () => browse(requestedPath));
+    let pickerRequestedPath = currentPath;
+    retry.addEventListener("click", () => browse(pickerRequestedPath));
     ui.dialogFields.append(current, state, list, retry);
 
-    function directoryButton(name, path) {
+    function directoryButton(name, path, isUp = false) {
       const item = element("li");
-      const button = element("button", "directory-link", name);
+      const button = element("button", "directory-link");
       button.type = "button";
+      const icon = makeSvgIcon(isUp ? iconPathsByKind.up : iconPathsByKind.folder);
+      icon.classList.add("btn-icon");
+      button.append(icon, element("span", "", name));
       button.addEventListener("click", () => browse(path));
       item.append(button);
       return item;
@@ -470,7 +675,7 @@
 
     async function browse(path) {
       const sequence = ++pickerSequence;
-      requestedPath = path;
+      pickerRequestedPath = path;
       destination = null;
       ui.dialogSubmit.disabled = true;
       state.textContent = "正在读取文件夹…";
@@ -483,9 +688,9 @@
         destination = body.path;
         current.textContent = `目标文件夹：${displayPath(destination)}`;
         const fragment = document.createDocumentFragment();
-        if (destination) fragment.append(directoryButton("上一级文件夹", parentPath(destination)));
+        if (destination) fragment.append(directoryButton("上一级文件夹", parentPath(destination), true));
         const directories = body.entries.filter((item) => item.type === "directory");
-        directories.forEach((item) => fragment.append(directoryButton(item.name, item.path)));
+        directories.forEach((item) => fragment.append(directoryButton(item.name, item.path, false)));
         list.replaceChildren(fragment);
         const insideItself = entry.type === "directory" &&
           (destination === entry.path || destination.startsWith(`${entry.path}/`));
@@ -516,7 +721,7 @@
     try {
       const message = await dialogAction();
       ui.dialog.close();
-      announce(message);
+      announce(message, true);
       if (pathReady) loadFiles(currentPath);
     } catch (error) {
       ui.dialogError.textContent = error.message || "操作失败，请重试。";
@@ -569,13 +774,15 @@
     announce(`${item.name}：${label}${detail ? `。${detail}` : ""}`);
   }
 
-  function setProgress(item, loaded, total, label) {
+  function setProgress(item, loaded, total, label, speedBps = 0) {
     item.progressRow.hidden = false;
+    item.progressLabel.hidden = false;
     item.progress.setAttribute("aria-label", `${label}：${item.name}`);
     if (Number.isFinite(total) && total > 0 && Number.isFinite(loaded)) {
       const percent = Math.min(100, Math.max(0, Math.floor((loaded / total) * 100)));
       item.progress.value = percent;
-      item.progressLabel.textContent = `${label} ${percent}%`;
+      const speedText = Number.isFinite(speedBps) && speedBps > 0 ? ` · ${formatBytes(Math.round(speedBps))}/s` : "";
+      item.progressLabel.textContent = `${label} ${percent}%${speedText}`;
     } else {
       item.progress.removeAttribute("value");
       item.progressLabel.textContent = Number.isFinite(loaded) ? `${label} ${formatBytes(loaded)}` : label;
@@ -588,8 +795,12 @@
     const nameNode = element("bdi", "item-name", name);
     const sizeNode = element("span", "item-size", formatBytes(size));
     heading.append(nameNode, sizeNode);
-    const destination = element("p", "item-detail", `目标：${displayPath(path)}`);
+
+    const metaRow = element("div", "item-meta-row");
     const status = element("p", "item-status", "等待上传");
+    const destination = element("p", "item-destination", `目标：${displayPath(path)}`);
+    metaRow.append(status, destination);
+
     const detail = element("p", "item-detail");
     detail.hidden = true;
     const progressRow = element("div", "progress-row");
@@ -600,7 +811,7 @@
     progressRow.append(progress, progressLabel);
     const actions = element("div", "item-actions");
     actions.hidden = true;
-    row.append(heading, destination, status, detail, progressRow, actions);
+    row.append(heading, metaRow, detail, progressRow, actions);
     const item = {
       name,
       size,
@@ -683,7 +894,7 @@
 
   function addFiles(files) {
     if (ui.fileInput.disabled) {
-      announce("请先等待文件夹读取完成，再选择文件。");
+      announce("请先等待文件夹读取完成，再选择文件。", true);
       return;
     }
     let added = 0;
@@ -694,13 +905,14 @@
       added += 1;
     }
     updateControls();
-    if (added) announce(`已添加 ${added} 个待上传文件。`);
+    if (added) announce(`已添加 ${added} 个待上传文件。`, true);
   }
 
   function upload(item) {
     return new Promise((resolve) => {
       const request = new XMLHttpRequest();
       let settled = false;
+      const startedAt = Date.now();
       activeRequest = request;
       activeCancelable = true;
       updateControls();
@@ -718,7 +930,9 @@
 
       request.upload.addEventListener("progress", (event) => {
         if (settled) return;
-        setProgress(item, event.loaded, event.lengthComputable ? event.total : item.size, "传输进度");
+        const elapsedSec = (Date.now() - startedAt) / 1000;
+        const speedBps = elapsedSec >= 0.25 && event.loaded > 0 ? event.loaded / elapsedSec : 0;
+        setProgress(item, event.loaded, event.lengthComputable ? event.total : item.size, "传输进度", speedBps);
       });
       request.upload.addEventListener("load", () => {
         if (settled) return;
@@ -948,6 +1162,45 @@
     updateControls();
   }
 
+  // 事件绑定
+  if (ui.themeToggle) ui.themeToggle.addEventListener("click", toggleTheme);
+
+  if (ui.filesSearch) {
+    ui.filesSearch.addEventListener("input", () => {
+      searchQuery = ui.filesSearch.value;
+      if (ui.filesSearchClear) ui.filesSearchClear.hidden = searchQuery.length === 0;
+      if (pathReady) renderVisibleDirectory();
+    });
+  }
+  if (ui.filesSearchClear) {
+    ui.filesSearchClear.addEventListener("click", () => {
+      searchQuery = "";
+      ui.filesSearch.value = "";
+      ui.filesSearchClear.hidden = true;
+      if (pathReady) renderVisibleDirectory();
+      ui.filesSearch.focus();
+    });
+  }
+  if (ui.filesSort) {
+    ui.filesSort.addEventListener("change", () => {
+      sortMode = ui.filesSort.value;
+      try {
+        localStorage.setItem(sortStorageKey, sortMode);
+      } catch {
+        // 忽略存储异常
+      }
+      if (pathReady) renderVisibleDirectory();
+    });
+  }
+
+  // 点击菜单外或按 Escape 时自动关闭展开的管理浮层
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("details.entry-management")) closeOpenMenus();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeOpenMenus();
+  });
+
   ui.fileInput.addEventListener("change", () => {
     addFiles(ui.fileInput.files);
     ui.fileInput.value = "";
@@ -958,7 +1211,7 @@
   });
   ui.clearPending.addEventListener("click", () => {
     for (const item of [...queue]) if (item.state === "pending") removeItem(item);
-    announce("已清空待上传文件。");
+    announce("已清空待上传文件。", true);
   });
   ui.clearFinished.addEventListener("click", () => {
     function clearRecords() {
@@ -976,7 +1229,7 @@
       });
     } else {
       clearRecords();
-      announce("已清除结束的传输记录。");
+      announce("已清除结束的传输记录。", true);
     }
   });
   ui.createFolder.addEventListener("click", createFolder);
@@ -988,26 +1241,9 @@
   function containsFiles(event) {
     return event.dataTransfer && Array.from(event.dataTransfer.types).includes("Files");
   }
-  window.addEventListener("dragover", (event) => {
-    if (containsFiles(event)) event.preventDefault();
-  });
-  window.addEventListener("drop", (event) => {
-    if (containsFiles(event)) event.preventDefault();
-  });
-  ui.dropZone.addEventListener("dragover", (event) => {
-    if (!containsFiles(event)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = ui.fileInput.disabled ? "none" : "copy";
-    ui.dropZone.classList.toggle("is-dragging", !ui.fileInput.disabled);
-  });
-  ui.dropZone.addEventListener("dragleave", (event) => {
-    if (!event.relatedTarget || !ui.dropZone.contains(event.relatedTarget)) ui.dropZone.classList.remove("is-dragging");
-  });
-  ui.dropZone.addEventListener("drop", (event) => {
-    if (!containsFiles(event)) return;
-    event.preventDefault();
-    ui.dropZone.classList.remove("is-dragging");
-    const transfers = Array.from(event.dataTransfer.items || []);
+
+  function extractDroppedFiles(dataTransfer) {
+    const transfers = Array.from(dataTransfer.items || []);
     const files = [];
     let skippedDirectories = 0;
     if (transfers.length) {
@@ -1022,10 +1258,45 @@
         }
       }
     } else {
-      files.push(...event.dataTransfer.files);
+      files.push(...dataTransfer.files);
     }
     addFiles(files);
-    if (skippedDirectories) announce("文件夹不能直接拖放上传。请先创建文件夹，再选择其中的文件。");
+    if (skippedDirectories) announce("文件夹不能直接拖放上传。请先创建文件夹，再选择其中的文件。", true);
+  }
+
+  window.addEventListener("dragenter", (event) => {
+    if (!containsFiles(event)) return;
+    event.preventDefault();
+    windowDragDepth += 1;
+    if (ui.windowDropOverlay && !ui.fileInput.disabled) ui.windowDropOverlay.hidden = false;
+  });
+  window.addEventListener("dragover", (event) => {
+    if (!containsFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = ui.fileInput.disabled ? "none" : "copy";
+  });
+  window.addEventListener("dragleave", (event) => {
+    if (!containsFiles(event)) return;
+    windowDragDepth = Math.max(0, windowDragDepth - 1);
+    if (windowDragDepth === 0 && ui.windowDropOverlay) ui.windowDropOverlay.hidden = true;
+  });
+  window.addEventListener("drop", (event) => {
+    if (!containsFiles(event)) return;
+    event.preventDefault();
+    windowDragDepth = 0;
+    if (ui.windowDropOverlay) ui.windowDropOverlay.hidden = true;
+    ui.dropZone.classList.remove("is-dragging");
+    extractDroppedFiles(event.dataTransfer);
+  });
+
+  ui.dropZone.addEventListener("dragover", (event) => {
+    if (!containsFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = ui.fileInput.disabled ? "none" : "copy";
+    ui.dropZone.classList.toggle("is-dragging", !ui.fileInput.disabled);
+  });
+  ui.dropZone.addEventListener("dragleave", (event) => {
+    if (!event.relatedTarget || !ui.dropZone.contains(event.relatedTarget)) ui.dropZone.classList.remove("is-dragging");
   });
 
   window.addEventListener("beforeunload", (event) => {
@@ -1035,6 +1306,8 @@
     }
   });
 
+  initTheme();
+  initSort();
   updateControls();
   restoreTasks();
   initializeFiles();

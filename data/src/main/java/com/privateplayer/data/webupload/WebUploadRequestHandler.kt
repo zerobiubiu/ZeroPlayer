@@ -70,7 +70,14 @@ internal class WebUploadRequestHandler(
                 request.method == "GET" && path == "/app.js" -> asset(socket, "app.js", "text/javascript; charset=utf-8")
                 request.method == "GET" && path == "/style.css" -> asset(socket, "style.css", "text/css; charset=utf-8")
                 request.method == "GET" && path == "/api/config" ->
-                    respond(socket, 200, JSONObject().put("initialPath", initialPath).toString())
+                    respond(
+                        socket,
+                        200,
+                        JSONObject()
+                            .put("initialPath", initialPath)
+                            .put("freeBytes", runCatching { storage.freeBytes() }.getOrDefault(-1L))
+                            .toString(),
+                    )
                 request.method == "GET" && path == "/api/files" ->
                     listFiles(socket, query["path"].orEmpty(), directoriesOnly = query["type"] == "directory")
                 (request.method == "GET" || request.method == "HEAD") && path == "/api/download" ->
@@ -138,6 +145,7 @@ internal class WebUploadRequestHandler(
         entry.writeWebDeleteTarget { key, value -> put(key, value) }
         put("size", entry.sizeBytes)
         put("modifiedAt", entry.modifiedAt)
+        if (!entry.isDirectory) put("isVideo", entry.isVideo)
     }
 
     private fun normalizedDirectory(path: String): String {
