@@ -132,6 +132,14 @@ object PlaybackSpeedLimits {
     const val MIN_TEMPORARY = 1.5f
 }
 
+/** 播放队列模式。 */
+enum class PlayMode(@StringRes val labelRes: Int) {
+    SEQUENTIAL(R.string.option_play_mode_sequential),
+    REPEAT_ONE(R.string.option_play_mode_repeat_one),
+    REPEAT_ALL(R.string.option_play_mode_repeat_all),
+    SHUFFLE(R.string.option_play_mode_shuffle),
+}
+
 /** 播放相关偏好。 */
 data class PlaybackPreferences(
     val autoPlayNext: Boolean = true,
@@ -146,6 +154,8 @@ data class PlaybackPreferences(
     val orientationMode: PlayerOrientationMode = PlayerOrientationMode.AUTO,
     /** 按主页键离开播放页时的处理方式。 */
     val leaveAction: LeavePlayerAction = LeavePlayerAction.BACKGROUND_AUDIO,
+    /** 默认队列播放模式。 */
+    val playMode: PlayMode = PlayMode.SEQUENTIAL,
 )
 
 /** 文本字幕显示偏好；默认保留 ASS 自带的排版，不改变位图字幕的字形。 */
@@ -197,6 +207,7 @@ data class StoragePreferences(
 data class ImportPreferences(
     val generateThumbnails: Boolean = true,
     val duplicateDetection: Boolean = true,
+    val wifiRequirePin: Boolean = false,
 )
 
 /** 全局设置聚合。 */

@@ -98,13 +98,13 @@ fun MediaThumbnail(
                 shape = CircleShape,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(44.dp),
+                    .size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.PlayArrow,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.padding(Spacing.md),
                 )
             }
         }
@@ -115,31 +115,31 @@ fun MediaThumbnail(
                 shape = CircleShape,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
+                    .padding(Spacing.xs)
                     .size(24.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Favorite,
                     contentDescription = stringResource(R.string.design_favorite),
                     tint = PrismAmber,
-                    modifier = Modifier.padding(5.dp),
+                    modifier = Modifier.padding(Spacing.xs),
                 )
             }
         }
 
         if (durationText != null) {
             Surface(
-                color = Color.Black.copy(alpha = 0.62f),
-                shape = RoundedCornerShape(6.dp),
+                color = Color.Black.copy(alpha = 0.66f),
+                shape = RoundedCornerShape(Radius.preview),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(6.dp),
+                    .padding(Spacing.xs),
             ) {
                 Text(
                     text = durationText,
                     style = MaterialTheme.typography.labelSmall.tabular(),
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.xxs),
                 )
             }
         }

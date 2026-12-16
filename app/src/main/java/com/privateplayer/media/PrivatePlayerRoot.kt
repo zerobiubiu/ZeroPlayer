@@ -40,6 +40,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Movie
@@ -273,7 +275,7 @@ fun PrivatePlayerRoot(
         var selectedSettingsSectionId by rememberSaveable { mutableStateOf(SettingsSection.PLAYBACK.id) }
         val hasImportTasks by imports.hasActionableTasks.collectAsStateWithLifecycle()
         val showBottomBar = compact && showBottomBarRoute && !(currentRoute == Routes.HOME && homeSelectionMode)
-        val showFab = currentRoute == Routes.HOME && !showImports && !homeSelectionMode && hasImportTasks
+        val showFab = !expanded && currentRoute == Routes.HOME && !showImports && !homeSelectionMode && hasImportTasks
 
         Box(Modifier.fillMaxSize()) {
             Box(
@@ -306,17 +308,36 @@ fun PrivatePlayerRoot(
                         NavigationRailItem(
                             selected = currentRoute == Routes.HOME,
                             onClick = { navController.navigateToTopLevel(Routes.HOME) },
-                            icon = { Icon(Icons.Outlined.Home, contentDescription = null) },
+                            icon = {
+                                Icon(
+                                    if (currentRoute == Routes.HOME) Icons.Filled.Home else Icons.Outlined.Home,
+                                    contentDescription = null,
+                                )
+                            },
                             label = { Text(stringResource(R.string.app_nav_home)) },
                         )
                         NavigationRailItem(
                             selected = currentRoute == Routes.SETTINGS,
                             onClick = { navController.navigateToTopLevel(Routes.SETTINGS) },
-                            icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                            icon = {
+                                Icon(
+                                    if (currentRoute == Routes.SETTINGS) Icons.Filled.Settings else Icons.Outlined.Settings,
+                                    contentDescription = null,
+                                )
+                            },
                             label = { Text(stringResource(R.string.app_nav_settings)) },
                         )
                         Spacer(Modifier.weight(1f))
+                        if (expanded && hasImportTasks && !showImports) {
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = externalIntents::showImportTasks,
+                                icon = { Icon(Icons.Outlined.Upload, contentDescription = null) },
+                                label = { Text(stringResource(R.string.app_import_tasks)) },
+                            )
+                        }
                     }
+                    VerticalDivider()
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     NavHost(
@@ -447,6 +468,7 @@ fun PrivatePlayerRoot(
                                     Box(Modifier.weight(0.36f).fillMaxHeight()) {
                                         SettingsHubScreen(
                                             onOpenSection = { selectedSettingsSectionId = it.id },
+                                            selectedSection = currentSection,
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
@@ -711,13 +733,23 @@ private fun RootBottomBar(navController: NavHostController, currentRoute: String
         NavigationBarItem(
             selected = currentRoute == Routes.HOME,
             onClick = { navController.navigateToTopLevel(Routes.HOME) },
-            icon = { Icon(Icons.Outlined.Home, contentDescription = null) },
+            icon = {
+                Icon(
+                    if (currentRoute == Routes.HOME) Icons.Filled.Home else Icons.Outlined.Home,
+                    contentDescription = null,
+                )
+            },
             label = { Text(stringResource(R.string.app_nav_home)) },
         )
         NavigationBarItem(
             selected = currentRoute == Routes.SETTINGS,
             onClick = { navController.navigateToTopLevel(Routes.SETTINGS) },
-            icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+            icon = {
+                Icon(
+                    if (currentRoute == Routes.SETTINGS) Icons.Filled.Settings else Icons.Outlined.Settings,
+                    contentDescription = null,
+                )
+            },
             label = { Text(stringResource(R.string.app_nav_settings)) },
         )
     }

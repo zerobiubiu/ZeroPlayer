@@ -52,6 +52,10 @@
     <string name="option_trash_14_days">保留 14 天</string>
     <string name="option_trash_30_days">保留 30 天</string>
     <string name="option_trash_immediate">立即永久删除</string>
+    <string name="option_play_mode_sequential">顺序播放</string>
+    <string name="option_play_mode_repeat_one">单曲循环</string>
+    <string name="option_play_mode_repeat_all">列表循环</string>
+    <string name="option_play_mode_shuffle">随机播放</string>
 
     <string name="import_error_space">存储空间不足，请清理空间后重试。</string>
     <string name="import_error_source">来源不可读，请重新选择文件后重试。</string>

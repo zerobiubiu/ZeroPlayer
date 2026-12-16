@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.privateplayer.core.design.R
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.core.design.theme.tabular
 
 /** 整行接收点击，弹窗只锚定在末端值和图标的实际边界。 */
 @Composable
@@ -66,7 +67,7 @@ fun SettingValueRow(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     Text(
                         value,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLarge.tabular(),
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
                         textAlign = TextAlign.End,
                         modifier = Modifier.weight(1f, fill = false).testTag("setting-value-$title"),

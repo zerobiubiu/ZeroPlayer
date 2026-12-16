@@ -313,7 +313,7 @@ fun SwitchRow(
                 onValueChange = onCheckedChange,
             )
             .heightIn(min = 56.dp)
-            .padding(horizontal = Spacing.screenHorizontal, vertical = Spacing.sm),
+            .padding(horizontal = Spacing.screenHorizontal, vertical = Spacing.md),
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
             Text(text = title, style = MaterialTheme.typography.bodyLarge)

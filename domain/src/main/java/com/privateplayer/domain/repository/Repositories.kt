@@ -165,6 +165,10 @@ interface SettingsRepository {
     suspend fun setTrashRetention(retention: com.privateplayer.domain.model.TrashRetention) {}
 
     suspend fun setPlaybackGuideSeen(seen: Boolean) {}
+
+    suspend fun setPlayMode(mode: com.privateplayer.domain.model.PlayMode) {}
+
+    suspend fun setWifiRequirePin(enabled: Boolean) {}
 }
 
 /** 导入队列。任务持久化后交给 WorkManager 执行，进程被杀后可恢复。 */

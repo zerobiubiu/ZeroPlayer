@@ -18,6 +18,7 @@ import com.privateplayer.domain.model.HomeSortOption
 import com.privateplayer.domain.model.HomeViewMode
 import com.privateplayer.domain.model.ImportPreferences
 import com.privateplayer.domain.model.LeavePlayerAction
+import com.privateplayer.domain.model.PlayMode
 import com.privateplayer.domain.model.PlaybackPreferences
 import com.privateplayer.domain.model.PlaybackProgressMode
 import com.privateplayer.domain.model.PlaybackSpeedLimits
@@ -82,6 +83,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
                     fastSeekEnabled = prefs[Keys.FAST_SEEK] ?: false,
                     orientationMode = prefs[Keys.ORIENTATION_MODE].toEnum(playbackDefaults.orientationMode),
                     leaveAction = prefs[Keys.LEAVE_ACTION].toEnum(playbackDefaults.leaveAction),
+                    playMode = prefs[Keys.PLAY_MODE].toEnum(playbackDefaults.playMode),
                 ),
                 subtitle = prefs.subtitlePreferences(),
                 gesture = GesturePreferences(
@@ -100,6 +102,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
                 import = ImportPreferences(
                     generateThumbnails = prefs[Keys.IMPORT_THUMBNAILS] ?: true,
                     duplicateDetection = prefs[Keys.IMPORT_DUPLICATE_DETECTION] ?: true,
+                    wifiRequirePin = prefs[Keys.IMPORT_WIFI_REQUIRE_PIN] ?: false,
                 ),
                 privacy = PrivacyPreferences(
                     secureScreen = prefs[Keys.PRIVACY_SECURE_SCREEN] ?: privacyDefaults.secureScreen,
@@ -293,6 +296,14 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         store.edit { it[Keys.GESTURE_GUIDE_SEEN] = seen }
     }
 
+    override suspend fun setPlayMode(mode: PlayMode) {
+        store.edit { it[Keys.PLAY_MODE] = mode.name }
+    }
+
+    override suspend fun setWifiRequirePin(enabled: Boolean) {
+        store.edit { it[Keys.IMPORT_WIFI_REQUIRE_PIN] = enabled }
+    }
+
     private inline fun <reified T : Enum<T>> String?.toEnum(default: T): T {
         if (this == null) return default
         return enumEntries<T>().firstOrNull { it.name == this } ?: default
@@ -313,6 +324,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         val FAST_SEEK = booleanPreferencesKey("fast_seek_enabled")
         val ORIENTATION_MODE = stringPreferencesKey("player_orientation_mode")
         val LEAVE_ACTION = stringPreferencesKey("leave_player_action")
+        val PLAY_MODE = stringPreferencesKey("playback_play_mode")
 
         val SUBTITLE_FONT_SCALE = floatPreferencesKey("subtitle_font_scale")
         val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
@@ -332,6 +344,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
 
         val IMPORT_THUMBNAILS = booleanPreferencesKey("import_generate_thumbnails")
         val IMPORT_DUPLICATE_DETECTION = booleanPreferencesKey("import_duplicate_detection")
+        val IMPORT_WIFI_REQUIRE_PIN = booleanPreferencesKey("import_wifi_require_pin")
 
         val PRIVACY_SECURE_SCREEN = booleanPreferencesKey("privacy_secure_screen")
         val PRIVACY_APP_LOCK = booleanPreferencesKey("privacy_app_lock")

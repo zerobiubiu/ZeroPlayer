@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.privateplayer.core.design.R
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.domain.model.SubtitleBackground
 import com.privateplayer.domain.model.SubtitleFont
 import com.privateplayer.domain.model.SubtitleFontStyle
@@ -124,7 +125,7 @@ private fun SubtitlePercentRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(shownLabel, style = MaterialTheme.typography.labelLarge)
+            Text(shownLabel, style = MaterialTheme.typography.labelLarge.tabular())
             TextButton(onClick = { onCommit(default) }, enabled = shown != default) {
                 Text(stringResource(R.string.design_subtitle_reset))
             }
