@@ -44,6 +44,7 @@ import com.privateplayer.core.design.components.ImmersiveSheetWindowEffect
 import com.privateplayer.core.design.components.SubtitleAppearanceActions
 import com.privateplayer.core.design.components.SubtitleAppearanceControls
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.core.playback.MediaTrack
 import com.privateplayer.domain.model.SubtitlePreferences
 
@@ -111,7 +112,7 @@ internal fun SubtitleSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(stringResource(R.string.player_subtitle_delay), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    Text(formatSubtitleDelay(subtitleDelayMs), style = MaterialTheme.typography.labelLarge)
+                    Text(formatSubtitleDelay(subtitleDelayMs), style = MaterialTheme.typography.labelLarge.tabular())
                     TextButton(onClick = onLiveDelay) { Text(stringResource(R.string.player_subtitle_delay_live)) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -167,7 +168,7 @@ internal fun PlayerSubtitleDelayPanel(
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     Text(
                         formatSubtitleDelay(subtitleDelayMs),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.tabular(),
                         color = MaterialTheme.colorScheme.primary,
                     )
                     TextButton(onClick = onSwitchAppearance) { Text(stringResource(R.string.player_edit_subtitle_appearance)) }

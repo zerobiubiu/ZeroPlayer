@@ -61,6 +61,49 @@ internal fun doubleTapZone(x: Float, width: Int, height: Int): PlayerGesture.Dou
     }
 }
 
+/** 判断两次点击是否构成同一分区的双击/连击：时间窗、距离与分区必须同时一致。 */
+internal fun isDoubleTapMatch(
+    previousUpAtMs: Long,
+    previousPosition: Offset,
+    previousSize: IntSize,
+    downAtMs: Long,
+    downPosition: Offset,
+    size: IntSize,
+    minTimeMs: Long,
+    timeoutMs: Long,
+    maxDistanceSquared: Float,
+): Boolean {
+    if (previousSize != size) return false
+    if (downAtMs - previousUpAtMs !in minTimeMs..timeoutMs) return false
+    if ((downPosition - previousPosition).getDistanceSquared() > maxDistanceSquared) return false
+    return doubleTapZone(downPosition.x, size.width, size.height) ==
+        doubleTapZone(previousPosition.x, previousSize.width, previousSize.height)
+}
+
+/** 连续同向双击的累计秒数：2 秒窗口内同向累加，换向或超时重新计数。 */
+internal class SeekTapAccumulator(private val windowMs: Long = 2_000L) {
+    private var direction = 0
+    private var steps = 0
+    private var lastAtMs = 0L
+
+    fun add(stepDirection: Int, stepSeconds: Int, nowMs: Long): Int {
+        if (stepDirection != 0 && stepDirection == direction && nowMs - lastAtMs in 0..windowMs) {
+            steps += 1
+        } else {
+            direction = stepDirection
+            steps = 1
+        }
+        lastAtMs = nowMs
+        return steps * stepSeconds
+    }
+
+    fun reset() {
+        direction = 0
+        steps = 0
+        lastAtMs = 0L
+    }
+}
+
 /**
  * 播放器统一手势识别。
  *
@@ -84,10 +127,11 @@ fun Modifier.playerGestures(
     return pointerInput(enabled, longPressEnabled, maxDistanceSquared) {
         if (!enabled) return@pointerInput
 
-        var firstUpAt = 0L
-        var firstPosition = Offset.Zero
-        var firstSize = IntSize.Zero
+        var lastUpAt = 0L
+        var lastPosition = Offset.Zero
+        var lastSize = IntSize.Zero
         var pendingTapJob: kotlinx.coroutines.Job? = null
+        var doubleTapChain = false
         val scope = kotlinx.coroutines.CoroutineScope(kotlin.coroutines.coroutineContext)
 
         awaitEachGesture {
@@ -104,17 +148,38 @@ fun Modifier.playerGestures(
             if (inEdgeGuard) return@awaitEachGesture
             down.consume()
             val zone = doubleTapZone(down.position.x, size.width, size.height)
-            // 二次按下时领取仍待定的首击，而非在两次抬手间用旧时间戳猜测。
+            // 二次按下时领取仍待定的首击；双击后连击窗口内同侧再点继续直接命中双击。
             val pending = pendingTapJob
-            val isDouble = pending?.isActive == true && firstSize == size &&
-                down.uptimeMillis - firstUpAt in viewConfiguration.doubleTapMinTimeMillis..viewConfiguration.doubleTapTimeoutMillis &&
-                (down.position - firstPosition).getDistanceSquared() <= maxDistanceSquared &&
-                zone == doubleTapZone(firstPosition.x, firstSize.width, firstSize.height)
+            val timeoutMs = viewConfiguration.doubleTapTimeoutMillis
+            val pendingDouble = pending?.isActive == true && isDoubleTapMatch(
+                previousUpAtMs = lastUpAt,
+                previousPosition = lastPosition,
+                previousSize = lastSize,
+                downAtMs = down.uptimeMillis,
+                downPosition = down.position,
+                size = size,
+                minTimeMs = viewConfiguration.doubleTapMinTimeMillis,
+                timeoutMs = timeoutMs,
+                maxDistanceSquared = maxDistanceSquared,
+            )
+            val chainDouble = pending == null && doubleTapChain && isDoubleTapMatch(
+                previousUpAtMs = lastUpAt,
+                previousPosition = lastPosition,
+                previousSize = lastSize,
+                downAtMs = down.uptimeMillis,
+                downPosition = down.position,
+                size = size,
+                minTimeMs = 0L,
+                timeoutMs = timeoutMs,
+                maxDistanceSquared = maxDistanceSquared,
+            )
+            val isDouble = pendingDouble || chainDouble
             if (pending != null) {
                 pending.cancel()
                 pendingTapJob = null
                 if (!isDouble) currentOnGesture(PlayerGesture.SingleTap)
             }
+            if (doubleTapChain && !isDouble) doubleTapChain = false
 
             var dragging = false
             var totalDx = 0f
@@ -178,14 +243,16 @@ fun Modifier.playerGestures(
                 return@awaitEachGesture
             }
 
+            lastPosition = up.position
+            lastSize = size
+            lastUpAt = up.uptimeMillis
             if (isDouble) {
+                doubleTapChain = true
                 currentOnGesture(zone)
             } else {
-                firstPosition = up.position
-                firstSize = size
-                firstUpAt = up.uptimeMillis
+                doubleTapChain = false
                 pendingTapJob = scope.launch {
-                    delay(viewConfiguration.doubleTapTimeoutMillis)
+                    delay(timeoutMs)
                     pendingTapJob = null
                     currentOnGesture(PlayerGesture.SingleTap)
                 }

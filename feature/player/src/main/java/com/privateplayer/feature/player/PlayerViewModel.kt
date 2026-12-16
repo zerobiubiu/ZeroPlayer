@@ -25,6 +25,7 @@ data class PlayerProgressState(
     val status: PlaybackStatus = PlaybackStatus.IDLE,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val bufferedMs: Long = 0L,
     val speed: Float = 1.0f,
 )
 
@@ -59,6 +60,7 @@ class PlayerViewModel @Inject constructor(
                 status = state.playback.status,
                 positionMs = state.playback.positionMs,
                 durationMs = state.playback.durationMs,
+                bufferedMs = state.playback.bufferedMs,
                 speed = state.playback.speed,
             )
         }
@@ -67,7 +69,13 @@ class PlayerViewModel @Inject constructor(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
             coordinator.uiState.value.playback.let {
-                PlayerProgressState(it.status, it.positionMs, it.durationMs, it.speed)
+                PlayerProgressState(
+                    status = it.status,
+                    positionMs = it.positionMs,
+                    durationMs = it.durationMs,
+                    bufferedMs = it.bufferedMs,
+                    speed = it.speed,
+                )
             },
         )
 

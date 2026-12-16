@@ -32,6 +32,17 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
+/** 队列上下集边界快照；由会话按队列位置与播放模式计算。 */
+data class QueueNavigationState(
+    val hasPrevious: Boolean,
+    val hasNext: Boolean,
+)
+
+/** 引擎可提供的队列边界流；Media3 适配器据此动态声明上下集命令。 */
+interface QueueNavigationSource {
+    val queueNavigation: StateFlow<QueueNavigationState>
+}
+
 /**
  * 将现有引擎映射为 Media3 Player；构造、Player 调用和释放均应在主线程执行。
  * [executeForMedia] 必须在与切源共用的协程同步门内核对媒体 ID 并立即执行 action。
@@ -51,6 +62,8 @@ class MpvMedia3Player(
     private val onSeekForward: (() -> Unit)? = null,
     private val onPlayNext: (() -> Unit)? = null,
     private val onPlayPrevious: (() -> Unit)? = null,
+    private val hasPrevious: (() -> Boolean)? = null,
+    private val hasNext: (() -> Boolean)? = null,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     private val released = AtomicBoolean(false)
@@ -66,15 +79,32 @@ class MpvMedia3Player(
     // 1.11.1 在主线程把 getState 的返回值设为初态或立即发布；getPlaceholderState 的返回值也立即发布。
     // 有待完成操作时 invalidateState 不读取它，最后一个 Future 完成后才读，因此不在快照收集处推进基线。
     private var lastReportedState: SessionPlaybackState? = null
+    private var lastReportedNavigation: QueueNavigationState? = null
     private var lastInvalidateAtMs = 0L
+
+    private data class ObservedSessionState(
+        val snapshot: PlaybackSnapshot,
+        val mapped: SessionPlaybackState,
+        val navigation: QueueNavigationState,
+    )
 
     init {
         // Player 的状态与监听器只在主 Looper 更新；播放中纯进度 tick 降频以减少主线程 State 重建。
         observerScope.launch {
-            combine(engine.snapshot, media) { snapshot, currentMedia ->
-                snapshot to mapSessionPlayback(snapshot, currentMedia)
-            }.collect { (snapshot, mapped) ->
+            val navigationFlow = (engine as? QueueNavigationSource)?.queueNavigation
+            val observed = if (navigationFlow != null) {
+                combine(engine.snapshot, media, navigationFlow) { snapshot, currentMedia, navigation ->
+                    ObservedSessionState(snapshot, mapSessionPlayback(snapshot, currentMedia), navigation)
+                }
+            } else {
+                combine(engine.snapshot, media) { snapshot, currentMedia ->
+                    ObservedSessionState(snapshot, mapSessionPlayback(snapshot, currentMedia), queueNavigationState())
+                }
+            }
+            observed.collect { observedState ->
                 if (released.get()) return@collect
+                val snapshot = observedState.snapshot
+                val mapped = observedState.mapped
                 val previous = lastReportedState
                 val now = SystemClock.elapsedRealtime()
                 val needsImmediate = previous == null ||
@@ -88,6 +118,7 @@ class MpvMedia3Player(
                     mapped.speed != previous.speed ||
                     mapped.volume != previous.volume ||
                     mapped.hasPausedPositionCorrection(previous, snapshot.status) ||
+                    observedState.navigation != lastReportedNavigation ||
                     now - lastInvalidateAtMs >= MEDIA3_PROGRESS_INVALIDATE_INTERVAL_MS
                 if (needsImmediate) {
                     lastInvalidateAtMs = now
@@ -110,13 +141,14 @@ class MpvMedia3Player(
             currentError = null
             null
         }
+        val navigation = queueNavigationState()
         val item = mapped.media?.let { mediaItemData(it, mapped.durationMs, mapped.canSeek) }
         if (item == null) {
             cachedMedia = null
             cachedItem = null
         }
         return State.Builder()
-            .setAvailableCommands(availableCommandsFor(mapped))
+            .setAvailableCommands(availableCommandsFor(mapped, navigation))
             .setPlaylist(if (item == null) emptyList() else listOf(item))
             .setPlaybackState(mapped.playbackState)
             .setPlayWhenReady(mapped.playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
@@ -133,7 +165,10 @@ class MpvMedia3Player(
                 // 只用后来实际读到的暂停位置校准控制器，不把请求目标或正常播放 tick 当作跳转。
                 if (pausedPositionChanged) setPositionDiscontinuity(Player.DISCONTINUITY_REASON_INTERNAL, mapped.positionMs)
             }
-            .build().also { lastReportedState = mapped }
+            .build().also {
+                lastReportedState = mapped
+                lastReportedNavigation = navigation
+            }
     }
 
     override fun getPlaceholderState(suggestedPlaceholderState: State): State {
@@ -256,48 +291,68 @@ class MpvMedia3Player(
         return result
     }
 
-    private fun availableCommandsFor(mapped: SessionPlaybackState): Player.Commands {
-        val base = when {
-            mapped.canSeek -> SEEK_COMMANDS
-            mapped.canControl -> CONTROL_COMMANDS
-            else -> READ_COMMANDS
-        }
-        if (!mapped.canControl) return base
-        val builder = Player.Commands.Builder().addAll(base)
-        if (mapped.canSeek) {
-            if (onSeekBack != null) builder.add(Player.COMMAND_SEEK_BACK)
-            if (onSeekForward != null) builder.add(Player.COMMAND_SEEK_FORWARD)
-        }
-        if (onPlayNext != null) {
-            builder.add(Player.COMMAND_SEEK_TO_NEXT)
-            builder.add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-        }
-        if (onPlayPrevious != null) {
-            builder.add(Player.COMMAND_SEEK_TO_PREVIOUS)
-            builder.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-        }
-        return builder.build()
+    private fun queueNavigationState(): QueueNavigationState {
+        val source = (engine as? QueueNavigationSource)?.queueNavigation?.value
+        return QueueNavigationState(
+            hasPrevious = hasPrevious?.invoke() ?: source?.hasPrevious ?: (onPlayPrevious != null),
+            hasNext = hasNext?.invoke() ?: source?.hasNext ?: (onPlayNext != null),
+        )
+    }
+
+    private fun availableCommandsFor(mapped: SessionPlaybackState, navigation: QueueNavigationState): Player.Commands {
+        val ids = availableCommandIds(
+            mapped = mapped,
+            canSeekBack = onSeekBack != null,
+            canSeekForward = onSeekForward != null,
+            hasNext = onPlayNext != null && navigation.hasNext,
+            hasPrevious = onPlayPrevious != null && navigation.hasPrevious,
+        )
+        return Player.Commands.Builder().apply { ids.forEach(::add) }.build()
     }
 
     private companion object {
         const val MEDIA3_PROGRESS_INVALIDATE_INTERVAL_MS = 500L
-        val READ_COMMANDS: Player.Commands = Player.Commands.Builder()
-            .addAll(
-                Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
-                Player.COMMAND_GET_TIMELINE,
-                Player.COMMAND_GET_METADATA,
-                Player.COMMAND_GET_VOLUME,
-                Player.COMMAND_RELEASE,
-            )
-            .build()
-        val CONTROL_COMMANDS: Player.Commands = Player.Commands.Builder()
-            .addAll(READ_COMMANDS)
-            .addAll(Player.COMMAND_PLAY_PAUSE, Player.COMMAND_SET_SPEED_AND_PITCH, Player.COMMAND_SET_VOLUME)
-            .build()
-        val SEEK_COMMANDS: Player.Commands = Player.Commands.Builder()
-            .addAll(CONTROL_COMMANDS)
-            .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-            .build()
+    }
+}
+
+private val READ_COMMAND_IDS: Set<Int> = setOf(
+    Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+    Player.COMMAND_GET_TIMELINE,
+    Player.COMMAND_GET_METADATA,
+    Player.COMMAND_GET_VOLUME,
+    Player.COMMAND_RELEASE,
+)
+
+private val CONTROL_COMMAND_IDS: Set<Int> = READ_COMMAND_IDS + setOf(
+    Player.COMMAND_PLAY_PAUSE,
+    Player.COMMAND_SET_SPEED_AND_PITCH,
+    Player.COMMAND_SET_VOLUME,
+)
+
+/** 纯命令可用性映射：仅当引擎可控制且队列确有上下集时才声明切集命令。 */
+internal fun availableCommandIds(
+    mapped: SessionPlaybackState,
+    canSeekBack: Boolean,
+    canSeekForward: Boolean,
+    hasNext: Boolean,
+    hasPrevious: Boolean,
+): Set<Int> {
+    if (!mapped.canControl) return READ_COMMAND_IDS
+    return buildSet {
+        addAll(CONTROL_COMMAND_IDS)
+        if (mapped.canSeek) {
+            add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+            if (canSeekBack) add(Player.COMMAND_SEEK_BACK)
+            if (canSeekForward) add(Player.COMMAND_SEEK_FORWARD)
+        }
+        if (hasNext) {
+            add(Player.COMMAND_SEEK_TO_NEXT)
+            add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+        }
+        if (hasPrevious) {
+            add(Player.COMMAND_SEEK_TO_PREVIOUS)
+            add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+        }
     }
 }
 

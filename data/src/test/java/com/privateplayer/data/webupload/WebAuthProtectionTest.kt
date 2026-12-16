@@ -10,6 +10,7 @@ class WebAuthProtectionTest {
     @Test
     fun `口令清洗容忍拷贝空格与首尾空白`() {
         assertEquals("123456", normalizeAuthPin("123 456"))
+        assertEquals("123456", normalizeAuthPin("12 34 56"))
         assertEquals("123456", normalizeAuthPin(" 123 456 "))
         assertEquals("123456", normalizeAuthPin("123456"))
         assertNull(normalizeAuthPin(null))

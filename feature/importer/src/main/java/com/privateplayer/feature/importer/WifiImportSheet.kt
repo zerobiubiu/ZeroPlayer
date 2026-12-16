@@ -23,13 +23,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -52,11 +57,13 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -93,7 +100,8 @@ fun WifiImportSheet(
     val endpoints = if (state.status == WebUploadStatus.RUNNING) state.endpoints else emptyList()
     val networkCounts = remember(endpoints) { endpoints.groupingBy { it.kind }.eachCount() }
     val inset = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenHorizontal)
-    var requirePin by rememberSaveable { mutableStateOf(false) }
+    val wifiRequirePin by viewModel.wifiRequirePin.collectAsStateWithLifecycle()
+    var selectedUrl by remember(endpoints) { mutableStateOf(endpoints.firstOrNull()?.url) }
 
     // 恢复入口取决于系统授权，而不是上一次请求的回调；重开面板或进程后仍可去设置。
     var hasPermission by remember(context) { mutableStateOf(context.hasLocalNetworkPermission()) }
@@ -102,12 +110,14 @@ fun WifiImportSheet(
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPermission = granted
-        if (granted) viewModel.startWebUpload(directory, requirePin)
+        if (granted) viewModel.startWebUpload(directory, wifiRequirePin)
     }
 
     val clipLabel = stringResource(R.string.wifi_clip_label)
+    val pinClipLabel = stringResource(R.string.wifi_pin_label)
     var copiedUrl by remember(state.status, endpoints) { mutableStateOf<String?>(null) }
     var copyCount by remember { mutableIntStateOf(0) }
+    var copiedPin by remember(state.accessPin) { mutableStateOf(false) }
     val feedbackTimeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
         originalTimeoutMillis = 2_000L, containsText = true,
     ) ?: 2_000L
@@ -115,6 +125,12 @@ fun WifiImportSheet(
         if (copiedUrl != null) {
             delay(feedbackTimeout)
             copiedUrl = null
+        }
+    }
+    LaunchedEffect(copiedPin) {
+        if (copiedPin) {
+            delay(feedbackTimeout)
+            copiedPin = false
         }
     }
 
@@ -131,41 +147,65 @@ fun WifiImportSheet(
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             item {
-                Column(modifier = inset, verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    Text(
-                        stringResource(R.string.wifi_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    if (active) {
-                        // 停止入口不跟着网卡数量下移；启动过程中同样可以取消监听。
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ServiceStatus(state.status, Modifier.weight(1f))
-                            OutlinedButton(onClick = {
-                                copiedUrl = null
-                                viewModel.stopWebUpload()
-                            }) { Text(stringResource(R.string.wifi_stop)) }
-                        }
-                        state.accessPin?.let { pin -> AccessPinCard(pin) }
-                        WifiRiskNotice()
-                    } else {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Column(modifier = inset, verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        Text(
+                            stringResource(R.string.wifi_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.semantics { heading() },
+                        )
                         ServiceStatus(state.status)
-                        TransferDestination(directory, freeBytes)
+                        if (!active) {
+                            TransferDestination(directory, freeBytes)
+                        }
+                    }
+                    if (active) {
+                        Column(modifier = inset, verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            // 停止入口不跟着网卡数量下移；启动过程中同样可以取消监听。
+                            OutlinedButton(
+                                onClick = {
+                                    copiedUrl = null
+                                    copiedPin = false
+                                    viewModel.stopWebUpload()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(stringResource(R.string.wifi_stop)) }
+                            state.accessPin?.let { pin ->
+                                AccessPinCard(
+                                    pin = pin,
+                                    copied = copiedPin,
+                                    onCopy = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(
+                                            ClipData.newPlainText(pinClipLabel, pin.filter(Char::isDigit)),
+                                        )
+                                        copiedPin = true
+                                    },
+                                )
+                            }
+                            WifiRiskNotice(pinEnabled = state.accessPin != null)
+                        }
+                    } else {
                         SwitchRow(
                             title = stringResource(R.string.wifi_pin_toggle),
                             description = stringResource(R.string.wifi_pin_toggle_desc),
-                            checked = requirePin,
-                            onCheckedChange = { requirePin = it },
+                            checked = wifiRequirePin,
+                            onCheckedChange = viewModel::setWifiRequirePin,
                         )
-                        WifiRiskNotice()
-                        Button(onClick = {
-                            if (Build.VERSION.SDK_INT >= 37 && !context.hasLocalNetworkPermission()) {
-                                permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                            } else {
-                                viewModel.startWebUpload(directory, requirePin)
-                            }
-                        }) { Text(stringResource(R.string.wifi_start)) }
-                        if (!hasPermission) PermissionRecovery()
+                        Column(modifier = inset, verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            WifiRiskNotice(pinEnabled = wifiRequirePin)
+                            Button(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= 37 && !context.hasLocalNetworkPermission()) {
+                                        permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                                    } else {
+                                        viewModel.startWebUpload(directory, wifiRequirePin)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(stringResource(R.string.wifi_start)) }
+                            if (!hasPermission) PermissionRecovery()
+                        }
                     }
                     state.message?.takeIf { it.isNotBlank() }?.let {
                         Text(
@@ -173,7 +213,7 @@ fun WifiImportSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (state.status == WebUploadStatus.ERROR) MaterialTheme.colorScheme.error
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            modifier = inset.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 }
@@ -181,12 +221,20 @@ fun WifiImportSheet(
             if (endpoints.isNotEmpty()) {
                 item { SectionTitle(R.string.wifi_browser_addresses, inset) }
                 item {
+                    val activeEndpoint = endpoints.firstOrNull { it.url == selectedUrl } ?: endpoints.first()
+                    val activeLabel = endpointLabel(activeEndpoint, networkCounts.getValue(activeEndpoint.kind) > 1)
                     Column(
                         modifier = inset,
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                     ) {
-                        QrCodeCard(endpoints.first().url)
+                        QrCodeCard(activeEndpoint.url)
+                        Text(
+                            stringResource(R.string.wifi_qr_current_source, activeLabel, activeEndpoint.url),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
                         Text(
                             stringResource(R.string.wifi_qr_hint),
                             style = MaterialTheme.typography.bodySmall,
@@ -199,6 +247,12 @@ fun WifiImportSheet(
                         endpoint = endpoint,
                         showInterface = networkCounts.getValue(endpoint.kind) > 1,
                         copied = copiedUrl == endpoint.url,
+                        selected = endpoint.url == (selectedUrl ?: endpoints.first().url),
+                        onSelect = if (endpoints.size > 1) {
+                            { selectedUrl = endpoint.url }
+                        } else {
+                            null
+                        },
                         modifier = inset,
                         onCopy = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -336,41 +390,73 @@ private fun TransferDestination(path: String, freeBytes: Long) {
 
 /** F-09：风险紧邻启停，文字与图标共同表达，不依赖警示色。 */
 @Composable
-private fun AccessPinCard(pin: String) {
+private fun AccessPinCard(pin: String, copied: Boolean, onCopy: () -> Unit) {
     val label = stringResource(R.string.wifi_pin_a11y, pin.map { it.toString() }.joinToString(" "))
+    val copyLabel = stringResource(if (copied) R.string.wifi_address_copied else R.string.wifi_pin_copy)
+    val copiedLabel = stringResource(R.string.wifi_address_copied)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = label },
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md),
-            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            modifier = Modifier.padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.md, bottom = Spacing.md),
         ) {
-            Text(
-                stringResource(R.string.wifi_pin_label),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                pin.chunked(3).joinToString(" "),
-                style = MaterialTheme.typography.headlineSmall.tabular(),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                stringResource(R.string.wifi_pin_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(
+                modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = label },
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                Text(
+                    stringResource(R.string.wifi_pin_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    pin.chunked(3).joinToString(" "),
+                    style = MaterialTheme.typography.headlineSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    stringResource(R.string.wifi_pin_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(
+                onClick = onCopy,
+                modifier = Modifier.semantics {
+                    if (copied) {
+                        stateDescription = copiedLabel
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                },
+            ) {
+                Icon(
+                    imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                    contentDescription = copyLabel,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun WifiRiskNotice() {
+private fun WifiRiskNotice(pinEnabled: Boolean) {
+    val containerColor = if (pinEnabled) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.tertiaryContainer
+    }
+    val contentColor = if (pinEnabled) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    }
     Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        color = containerColor,
+        contentColor = contentColor,
         shape = MaterialTheme.shapes.small,
         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
     ) {
@@ -379,17 +465,17 @@ private fun WifiRiskNotice() {
             modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
         ) {
             Icon(
-                imageVector = Icons.Outlined.WarningAmber,
+                imageVector = if (pinEnabled) Icons.Outlined.Info else Icons.Outlined.WarningAmber,
                 contentDescription = null,
                 modifier = Modifier.padding(end = Spacing.sm),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.wifi_risk_title),
+                    text = stringResource(if (pinEnabled) R.string.wifi_risk_pin_title else R.string.wifi_risk_title),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    text = stringResource(R.string.wifi_risk_detail),
+                    text = stringResource(if (pinEnabled) R.string.wifi_risk_pin_detail else R.string.wifi_risk_detail),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -398,13 +484,7 @@ private fun WifiRiskNotice() {
 }
 
 @Composable
-private fun EndpointRow(
-    endpoint: WebUploadEndpoint,
-    showInterface: Boolean,
-    copied: Boolean,
-    modifier: Modifier,
-    onCopy: () -> Unit,
-) {
+private fun endpointLabel(endpoint: WebUploadEndpoint, showInterface: Boolean): String {
     val kind = stringResource(
         when (endpoint.kind) {
             WebUploadNetwork.WIFI -> R.string.wifi_network_wifi
@@ -412,18 +492,52 @@ private fun EndpointRow(
             WebUploadNetwork.HOTSPOT -> R.string.wifi_network_hotspot
         },
     )
-    val label = if (showInterface && endpoint.interfaceName.isNotBlank()) {
+    return if (showInterface && endpoint.interfaceName.isNotBlank()) {
         stringResource(R.string.wifi_network_interface, kind, endpoint.interfaceName)
-    } else kind
+    } else {
+        kind
+    }
+}
+
+@Composable
+private fun EndpointRow(
+    endpoint: WebUploadEndpoint,
+    showInterface: Boolean,
+    copied: Boolean,
+    selected: Boolean,
+    onSelect: (() -> Unit)?,
+    modifier: Modifier,
+    onCopy: () -> Unit,
+) {
+    val label = endpointLabel(endpoint, showInterface)
     val action = stringResource(R.string.wifi_copy_network_address, label, endpoint.url)
     val copiedLabel = stringResource(R.string.wifi_address_copied)
+    val selectedTag = stringResource(R.string.wifi_qr_selected_tag)
     Row(
-        modifier = modifier,
+        modifier = if (onSelect != null) {
+            modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+        } else {
+            modifier
+        },
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected && onSelect != null) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (selected && onSelect != null) {
+                    Text(
+                        selectedTag,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             SelectionContainer {
                 Text(endpoint.url, style = MaterialTheme.typography.titleMedium)
             }

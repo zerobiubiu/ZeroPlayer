@@ -12,6 +12,10 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.privateplayer.core.playback.PlaybackEngine
 import com.privateplayer.core.playback.PlaybackSource
+import com.privateplayer.core.playback.session.QueueNavigationSource
+import com.privateplayer.core.playback.session.QueueNavigationState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** 所有入口共用的焦点策略：短暂失焦暂停并保留前台，恢复焦点时仅恢复此前正在播放的内容；拔耳机/断蓝牙立刻暂停。 */
 internal class FocusPlaybackEngine(
@@ -21,7 +25,9 @@ internal class FocusPlaybackEngine(
     private val onError: (String) -> Unit,
     private val prepareForeground: () -> Boolean,
     private val onFocusAbandoned: () -> Unit,
-) : PlaybackEngine by delegate {
+) : PlaybackEngine by delegate, QueueNavigationSource {
+    private val queueNavigationFlow = MutableStateFlow(QueueNavigationState(hasPrevious = false, hasNext = false))
+    override val queueNavigation: StateFlow<QueueNavigationState> = queueNavigationFlow
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val lock = Any()
     private var hasFocus = false
@@ -96,6 +102,11 @@ internal class FocusPlaybackEngine(
             onError(context.getString(R.string.player_error_focus_denied))
         }
         return granted
+    }
+
+    /** 更新当前队列上下集边界；Media3 适配器据此动态声明切集命令。 */
+    fun updateQueueNavigation(state: QueueNavigationState) {
+        if (queueNavigationFlow.value != state) queueNavigationFlow.value = state
     }
 
     /** 不等待 JNI，立即禁止销毁中的旧实例继续开始播放。 */

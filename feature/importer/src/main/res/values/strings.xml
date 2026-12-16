@@ -16,6 +16,7 @@
     <string name="wifi_copy_network_address">复制%1$s地址：%2$s</string>
     <string name="wifi_copy_address">复制地址</string>
     <string name="wifi_address_copied">已复制</string>
+    <string name="wifi_pin_copy">复制口令</string>
     <string name="wifi_clip_label">Wi-Fi 导入地址</string>
     <string name="wifi_start">启动服务</string>
     <string name="wifi_stop">停止服务</string>
@@ -27,8 +28,12 @@
     <string name="wifi_pin_a11y">本次访问口令 %1$s</string>
     <string name="wifi_qr_description">扫码打开 Wi-Fi 导入页面</string>
     <string name="wifi_qr_hint">手机或平板扫码打开</string>
+    <string name="wifi_qr_current_source">当前二维码：%1$s · %2$s</string>
+    <string name="wifi_qr_selected_tag">当前</string>
     <string name="wifi_risk_title">同一局域网内，能连接的设备可读写、删除文件</string>
     <string name="wifi_risk_detail">访问口令只防止同网段他人顺手打开；HTTP 仍为明文传输，不可用于公共不可信 Wi-Fi。</string>
+    <string name="wifi_risk_pin_title">已启用访问口令</string>
+    <string name="wifi_risk_pin_detail">口令仅阻止未授权设备访问；HTTP 仍为局域网明文传输，请在可信网络使用。</string>
     <string name="wifi_permission_denied">尚未获得局域网权限，可在启动时申请或前往系统设置。</string>
     <string name="wifi_permission_manual">请打开系统设置，在本应用的权限中允许局域网访问。</string>
     <string name="wifi_go_settings">去设置</string>

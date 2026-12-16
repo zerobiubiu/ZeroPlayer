@@ -532,32 +532,156 @@ internal class WebUploadRequestHandler(
             <head>
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1">
+              <meta name="color-scheme" content="light dark">
               <title>访问口令 - ZeroPlayer</title>
               <style>
-                :root { color-scheme: dark; }
+                :root {
+                  color-scheme: light dark;
+                  --bg: #0f0e14;
+                  --surface: #181720;
+                  --surface-subtle: #201f2b;
+                  --text: #f1eef7;
+                  --text-secondary: #a9a4bd;
+                  --text-tertiary: #9a95b0;
+                  --border: #2c2a3a;
+                  --border-strong: #434058;
+                  --primary: #a99bff;
+                  --primary-hover: #c3b8ff;
+                  --on-primary: #1a104b;
+                  --error: #fda4af;
+                  --error-soft: #35181e;
+                  --error-border: #632833;
+                  --prism-base: #f5f3ff;
+                  --prism-violet: #9e8fff;
+                  --prism-amber: #f9cd5e;
+                  --shadow-card: 0 1px 0 rgb(255 255 255 / 3%) inset, 0 12px 28px -16px rgb(0 0 0 / 50%);
+                }
+                @media (prefers-color-scheme: light) {
+                  :root {
+                    --bg: #f6f4fb;
+                    --surface: #ffffff;
+                    --surface-subtle: #f7f5fc;
+                    --text: #1a1824;
+                    --text-secondary: #58546b;
+                    --text-tertiary: #625d76;
+                    --border: #e4e0ef;
+                    --border-strong: #c9c3dc;
+                    --primary: #5b4bce;
+                    --primary-hover: #4737b4;
+                    --on-primary: #ffffff;
+                    --error: #b42318;
+                    --error-soft: #fef0ee;
+                    --error-border: #f8cbc6;
+                    --prism-base: #231a48;
+                    --prism-violet: #5b4bce;
+                    --prism-amber: #eba524;
+                    --shadow-card: 0 1px 2px rgb(26 24 36 / 4%), 0 10px 26px -14px rgb(43 32 96 / 10%);
+                  }
+                }
                 * { box-sizing: border-box; }
-                body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #131218; color: #e6e1e9;
-                       font-family: system-ui, -apple-system, "Segoe UI", sans-serif; padding: 24px; }
-                main { width: min(100%, 380px); background: #1b1a20; border: 1px solid #35323c; border-radius: 20px; padding: 28px; }
-                h1 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
-                p { margin: 0 0 20px; color: #c9c5d6; font-size: 14px; line-height: 1.6; }
-                .error { color: #ffb4ab; }
-                label { display: block; font-size: 13px; color: #c9c5d6; margin-bottom: 8px; }
-                input { width: 100%; min-height: 52px; border-radius: 14px; border: 1px solid #5b5570; background: #131218;
-                        color: #e6e1e9; font-size: 24px; letter-spacing: 0.35em; text-align: center; padding: 8px 12px; }
-                input:focus { outline: 2px solid #8e7dff; outline-offset: 2px; }
-                button { width: 100%; min-height: 48px; margin-top: 16px; border: 0; border-radius: 99px; background: #8e7dff;
-                         color: #170065; font-size: 15px; font-weight: 600; }
+                body {
+                  margin: 0;
+                  min-height: 100vh;
+                  display: grid;
+                  place-items: center;
+                  padding: 24px;
+                  background: var(--bg);
+                  color: var(--text);
+                  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+                  -webkit-font-smoothing: antialiased;
+                }
+                main {
+                  width: min(100%, 380px);
+                  padding: 28px;
+                  border: 1px solid var(--border);
+                  border-radius: 16px;
+                  background: var(--surface);
+                  box-shadow: var(--shadow-card);
+                }
+                .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+                .brand-mark { width: 34px; height: 34px; flex-shrink: 0; }
+                .brand-mark .prism-base { fill: var(--prism-base); }
+                .brand-mark .prism-violet { fill: var(--prism-violet); }
+                .brand-mark .prism-amber { fill: var(--prism-amber); }
+                .brand-name { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.25; color: var(--text); }
+                .brand-subtitle { margin: 2px 0 0; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+                h1 { margin: 0 0 8px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+                .lead { margin: 0 0 20px; color: var(--text-secondary); font-size: 14px; line-height: 1.6; }
+                .error {
+                  margin: 0 0 16px;
+                  padding: 10px 12px;
+                  border: 1px solid var(--error-border);
+                  border-radius: 10px;
+                  background: var(--error-soft);
+                  color: var(--error);
+                  font-size: 13px;
+                  line-height: 1.5;
+                }
+                label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+                input {
+                  width: 100%;
+                  min-height: 52px;
+                  padding: 8px 12px;
+                  border: 1px solid var(--border-strong);
+                  border-radius: 10px;
+                  background: var(--surface-subtle);
+                  color: var(--text);
+                  font: inherit;
+                  font-size: 24px;
+                  letter-spacing: 0.35em;
+                  text-align: center;
+                }
+                input:focus {
+                  outline: 2px solid var(--primary);
+                  outline-offset: 2px;
+                  border-color: var(--primary);
+                  background: var(--surface);
+                }
+                button {
+                  width: 100%;
+                  min-height: 48px;
+                  margin-top: 16px;
+                  padding: 10px 16px;
+                  border: 0;
+                  border-radius: 10px;
+                  background: var(--primary);
+                  color: var(--on-primary);
+                  font: inherit;
+                  font-size: 15px;
+                  font-weight: 600;
+                  cursor: pointer;
+                }
+                @media (hover: hover) {
+                  button:hover { background: var(--primary-hover); }
+                }
+                @media (forced-colors: active) {
+                  input:focus,
+                  button:focus-visible {
+                    outline: 2px solid Highlight;
+                    outline-offset: 2px;
+                  }
+                }
               </style>
             </head>
             <body>
               <main>
-                <h1>ZeroPlayer</h1>
-                <p>请输入手机 Wi-Fi 导入面板上显示的 6 位访问口令。</p>
+                <div class="brand">
+                  <svg class="brand-mark" viewBox="28 24 56 60" fill="none" aria-hidden="true">
+                    <path class="prism-base" d="M 40.5 78.076 A 3.2 3.2 0 0 1 35.7 75.304 L 35.7 48.284 A 1.8 1.8 0 0 1 38.4 46.725 L 48 52.268 A 1.8 1.8 0 0 1 48.9 53.827 L 48.9 72.187 A 1.8 1.8 0 0 1 48 73.745 Z"/>
+                    <path class="prism-violet" d="M 35.7 32.696 A 3.2 3.2 0 0 1 40.5 29.924 L 63.9 43.434 A 1.8 1.8 0 0 1 63.9 46.552 L 54.3 52.095 A 1.8 1.8 0 0 1 52.5 52.095 L 36.6 42.915 A 1.8 1.8 0 0 1 35.7 41.356 Z"/>
+                    <path class="prism-amber" d="M 77.4 51.229 A 3.2 3.2 0 0 1 77.4 56.771 L 54 70.281 A 1.8 1.8 0 0 1 51.3 68.722 L 51.3 57.637 A 1.8 1.8 0 0 1 52.2 56.078 L 68.1 46.899 A 1.8 1.8 0 0 1 69.9 46.899 Z"/>
+                  </svg>
+                  <div>
+                    <p class="brand-name">ZeroPlayer</p>
+                    <p class="brand-subtitle">Wi-Fi 文件传输</p>
+                  </div>
+                </div>
+                <h1>访问口令</h1>
+                <p class="lead">请输入手机 Wi-Fi 导入面板上显示的 6 位访问口令，支持直接粘贴 6 位数字，空格会自动清理。</p>
                 $error
                 <form method="post" action="/auth">
                   <label for="pin">访问口令</label>
-                  <input id="pin" name="pin" type="text" inputmode="numeric" pattern="[0-9 ]{6,12}" maxlength="12"
+                  <input id="pin" name="pin" type="text" inputmode="numeric" pattern="[0-9\s]{6,10}" maxlength="10"
                          autocomplete="one-time-code" autofocus required>
                   <button type="submit">继续</button>
                 </form>

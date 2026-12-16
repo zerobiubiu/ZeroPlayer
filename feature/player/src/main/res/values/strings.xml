@@ -9,6 +9,7 @@
     <string name="player_more">更多</string>
     <string name="player_video_surface">视频画面</string>
     <string name="player_progress">播放进度</string>
+    <string name="player_loading">正在加载</string>
     <string name="player_rewind_seconds">快退 %1$d 秒</string>
     <string name="player_forward_seconds">快进 %1$d 秒</string>
     <string name="player_pause">暂停</string>
@@ -20,8 +21,10 @@
     <string name="player_ended_replay">重播</string>
 
     <!-- 手势反馈 -->
-    <string name="player_gesture_volume">音量 %1$d%%</string>
-    <string name="player_gesture_brightness">亮度 %1$d%%</string>
+    <string name="player_gesture_volume_label">音量</string>
+    <string name="player_gesture_brightness_label">亮度</string>
+    <string name="player_auto_brightness">自动亮度</string>
+    <string name="player_percent_format">%1$d%%</string>
     <string name="player_gesture_temp_speed">%1$s 临时倍速</string>
     <string name="player_seek_target">目标 %1$s</string>
     <string name="player_seek_tick">%1$s · 每格 %2$d 秒</string>
@@ -33,6 +36,7 @@
 
     <!-- 锁定与错误 -->
     <string name="player_locked_hint">解锁屏幕</string>
+    <string name="player_unlock_layer_label">显示解锁按钮</string>
     <string name="player_dismiss">知道了</string>
     <string name="player_pip">画中画</string>
     <string name="player_non_default_state">已启用非默认播放状态</string>
@@ -89,12 +93,11 @@
     <!-- 播放队列面板 -->
     <string name="player_queue_title">播放队列 · %1$d/%2$d</string>
     <string name="player_queue_empty_title">队列为空</string>
+    <string name="player_queue_section_list">队列列表</string>
+    <string name="player_queue_section_quick">快捷切集</string>
+    <string name="player_queue_section_mode">播放模式</string>
     <string name="player_previous">上一集</string>
     <string name="player_next">下一集</string>
-    <string name="player_mode_sequential">顺序播放</string>
-    <string name="player_mode_repeat_one">单个循环</string>
-    <string name="player_mode_repeat_all">文件夹循环</string>
-    <string name="player_mode_shuffle">随机播放</string>
 
     <!-- 播放错误（资源 + 参数；引擎异常细节保持原文） -->
     <string name="player_error_open_file">无法打开文件</string>
@@ -102,6 +105,7 @@
     <string name="player_error_file_missing">文件缺失：%1$s</string>
     <string name="player_error_play_video">无法播放此视频</string>
     <string name="player_error_auto_next">无法自动播放下一文件</string>
+    <string name="player_error_save_play_mode">无法保存播放模式：%1$s</string>
     <string name="player_error_file_gone">文件不存在或已被删除</string>
     <string name="player_error_subtitle_save">无法保存字幕选择：%1$s</string>
     <string name="player_error_save_progress">保存播放进度失败：%1$s</string>

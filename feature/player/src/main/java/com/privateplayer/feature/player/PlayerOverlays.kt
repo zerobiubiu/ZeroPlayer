@@ -2,6 +2,7 @@ package com.privateplayer.feature.player
 
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -33,7 +34,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,7 +75,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -83,7 +83,9 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -103,6 +105,7 @@ import com.privateplayer.feature.player.R
 import com.privateplayer.core.playback.PlaybackSnapshot
 import com.privateplayer.core.playback.PlaybackStatus
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.coroutines.flow.StateFlow
 
@@ -110,8 +113,6 @@ import kotlinx.coroutines.flow.StateFlow
 private val PlayerText = PlayerTokens.Text
 private val PlayerTextSecondary = PlayerTokens.TextSecondary
 private val PlayerAccent = PlayerTokens.Accent
-private val TopBarGradient = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent))
-private val BottomBarGradient = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
 
 /**
  * 计算按当前播放倍速换算后的实际剩余观看时间（毫秒）。
@@ -141,7 +142,7 @@ fun PlayerVideoLayer(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(PlayerTokens.Scrim),
         contentAlignment = Alignment.Center,
     ) {
         AndroidView(
@@ -188,24 +189,24 @@ fun PlayerTopBar(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .background(TopBarGradient)
+            .background(PlayerTokens.TopBarGradient)
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .padding(horizontal = Spacing.xs, vertical = Spacing.xxs),
     ) {
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.player_back), tint = PlayerText)
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(shadow = PlayerTokens.TextShadow),
             color = PlayerText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = Spacing.xs),
         )
         IconButton(onClick = onRotate) {
             Icon(Icons.Outlined.ScreenRotation, contentDescription = stringResource(R.string.player_rotate), tint = PlayerText)
@@ -233,8 +234,8 @@ fun PlayerTopBar(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 10.dp, end = 10.dp)
-                        .size(8.dp)
+                        .padding(top = Spacing.sm, end = Spacing.sm)
+                        .size(Spacing.sm)
                         .background(PlayerTokens.Warning, CircleShape),
                 )
             }
@@ -252,8 +253,8 @@ fun PlayerTopBar(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 10.dp, end = 10.dp)
-                        .size(8.dp)
+                        .padding(top = Spacing.sm, end = Spacing.sm)
+                        .size(Spacing.sm)
                         .background(PlayerTokens.Warning, CircleShape),
                 )
             }
@@ -289,6 +290,7 @@ fun PlayerBottomControls(
                     status = snapshot.status,
                     positionMs = snapshot.positionMs,
                     durationMs = snapshot.durationMs,
+                    bufferedMs = snapshot.bufferedMs,
                     speed = snapshot.speed,
                 ),
                 onSeekPreview = onSeekPreview,
@@ -361,7 +363,7 @@ private fun PlayerBottomControlsLayout(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(BottomBarGradient)
+            .background(PlayerTokens.BottomBarGradient)
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
             )
@@ -459,6 +461,7 @@ private fun PlayerProgressSection(
     var scrub by remember { mutableStateOf<SeekScrub?>(null) }
     val duration = progress.durationMs.coerceAtLeast(0L)
     val baseFraction = if (duration > 0L) (progress.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val bufferedFraction = if (duration > 0L) (progress.bufferedMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val shownFraction = scrub?.fraction ?: baseFraction
     val shownPosition = if (scrub != null) (shownFraction * duration).toLong() else progress.positionMs.coerceAtLeast(0L)
     val remaining = calculateRemainingDurationMs(
@@ -487,14 +490,14 @@ private fun PlayerProgressSection(
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = timeText,
-                style = MaterialTheme.typography.labelLarge.tabular(),
+                style = MaterialTheme.typography.labelLarge.tabular().copy(shadow = PlayerTokens.TextShadow),
                 color = PlayerText,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = remainingText,
-                style = MaterialTheme.typography.labelLarge.tabular(),
+                style = MaterialTheme.typography.labelLarge.tabular().copy(shadow = PlayerTokens.TextShadow),
                 color = PlayerTextSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -507,19 +510,19 @@ private fun PlayerProgressSection(
         ) {
             Text(
                 text = timeText,
-                style = MaterialTheme.typography.labelLarge.tabular(),
+                style = MaterialTheme.typography.labelLarge.tabular().copy(shadow = PlayerTokens.TextShadow),
                 color = PlayerText,
             )
             Spacer(Modifier.weight(1f))
             Text(
                 text = remainingText,
-                style = MaterialTheme.typography.labelLarge.tabular(),
+                style = MaterialTheme.typography.labelLarge.tabular().copy(shadow = PlayerTokens.TextShadow),
                 color = PlayerTextSecondary,
             )
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val thumbDiameter = 14.dp
+        val thumbDiameter = if (scrub != null) PlayerTokens.SeekThumbSizeActive else PlayerTokens.SeekThumbSize
         val bubbleWidth = 148.dp
         val thumbX = (maxWidth - thumbDiameter) * shownFraction + thumbDiameter / 2
         val bubbleX = (thumbX - bubbleWidth / 2).coerceIn(
@@ -539,9 +542,12 @@ private fun PlayerProgressSection(
         }
         PlayerSeekSlider(
             fraction = shownFraction,
+            bufferedFraction = bufferedFraction,
             enabled = duration > 0L,
             description = progressDescription,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            timeStateDescription = timeText,
+            scrubbing = scrub != null,
+            modifier = Modifier.fillMaxWidth().height(PlayerTokens.MinTouchTarget),
             onScrubStart = { fraction ->
                 val currentBase = progress.positionMs.coerceAtLeast(0L)
                 scrub = SeekScrub(
@@ -555,7 +561,7 @@ private fun PlayerProgressSection(
             },
             onScrubMove = { fraction, dyDp ->
                 val current = scrub ?: return@PlayerSeekSlider
-                val cancelledNow = current.cancelled || dyDp < -CANCEL_VERTICAL_DP
+                val cancelledNow = dyDp < -CANCEL_VERTICAL_DP
                 val nextFraction = if (cancelledNow) current.startFraction else fraction
                 scrub = current.copy(fraction = nextFraction, cancelled = cancelledNow)
                 onSeekPreview(nextFraction)
@@ -588,8 +594,8 @@ private fun SeekScrubBubble(
     val cancelText = stringResource(R.string.player_seek_cancel_hint)
     Column(
         modifier = modifier
-            .background(Color.Black.copy(alpha = 0.92f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .background(PlayerTokens.HudScrim, PlayerTokens.HudShape)
+            .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
     ) {
         Text(
             text = targetText,
@@ -610,8 +616,11 @@ private fun SeekScrubBubble(
 @Composable
 private fun PlayerSeekSlider(
     fraction: Float,
+    bufferedFraction: Float,
     enabled: Boolean,
     description: String,
+    timeStateDescription: String,
+    scrubbing: Boolean,
     onScrubStart: (Float) -> Unit,
     onScrubMove: (Float, Float) -> Unit,
     onScrubEnd: () -> Unit,
@@ -623,10 +632,19 @@ private fun PlayerSeekSlider(
     val currentMove by rememberUpdatedState(onScrubMove)
     val currentEnd by rememberUpdatedState(onScrubEnd)
     val currentCancel by rememberUpdatedState(onScrubCancel)
+    val trackHeight by animateDpAsState(
+        targetValue = if (scrubbing) PlayerTokens.SeekTrackHeightActive else PlayerTokens.SeekTrackHeight,
+        label = "seekTrackHeight",
+    )
+    val thumbDiameter by animateDpAsState(
+        targetValue = if (scrubbing) PlayerTokens.SeekThumbSizeActive else PlayerTokens.SeekThumbSize,
+        label = "seekThumbDiameter",
+    )
     BoxWithConstraints(
         modifier = modifier
             .semantics {
                 contentDescription = description
+                stateDescription = timeStateDescription
                 progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
                 if (enabled) {
                     setProgress { value ->
@@ -669,27 +687,34 @@ private fun PlayerSeekSlider(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxWidth()
-                .height(4.dp)
-                .background(PlayerTokens.TrackInactive, RoundedCornerShape(2.dp)),
+                .height(trackHeight)
+                .background(PlayerTokens.TrackInactive, PlayerTokens.TrackShape),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(bufferedFraction.coerceIn(0f, 1f))
+                .height(trackHeight)
+                .background(PlayerTokens.BufferedTrack, PlayerTokens.TrackShape),
         )
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .height(4.dp)
-                .background(PlayerAccent, RoundedCornerShape(2.dp)),
+                .height(trackHeight)
+                .background(PlayerAccent, PlayerTokens.TrackShape),
         )
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .offset(x = (maxWidth - 14.dp) * fraction.coerceIn(0f, 1f))
-                .size(14.dp)
+                .offset(x = (maxWidth - thumbDiameter) * fraction.coerceIn(0f, 1f))
+                .size(thumbDiameter)
                 .background(PlayerText, CircleShape),
         )
     }
 }
 
-private const val CANCEL_VERTICAL_DP = 24f
+private const val CANCEL_VERTICAL_DP = 44f
 
 @Composable
 private fun PlayerTransportButton(
@@ -710,7 +735,9 @@ private fun PlayerTransportButton(
                 CircularProgressIndicator(
                     color = PlayerText,
                     strokeWidth = 2.dp,
-                    modifier = Modifier.size(PlayerTokens.TransportLoading),
+                    modifier = Modifier
+                        .size(PlayerTokens.TransportLoading)
+                        .semantics { this.contentDescription = contentDescription },
                 )
             } else {
                 Icon(
@@ -771,11 +798,11 @@ internal fun PlayerSeekGestureOverlay(
         modifier = modifier
             .widthIn(max = 380.dp)
             .fillMaxWidth()
-            .background(Color.Black.copy(alpha = 0.9f), RoundedCornerShape(12.dp))
+            .background(PlayerTokens.HudScrim, PlayerTokens.HudShape)
             .semantics(mergeDescendants = true) {
                 contentDescription = seekDescription
             }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
     ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -789,27 +816,27 @@ internal fun PlayerSeekGestureOverlay(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(Spacing.md))
                 Text(text = deltaText, style = MaterialTheme.typography.titleSmall.tabular(), color = PlayerText)
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(Spacing.xs))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
-                    .background(PlayerText.copy(alpha = 0.28f), RoundedCornerShape(50)),
+                    .height(PlayerTokens.SeekTrackHeight)
+                    .background(PlayerTokens.TrackInactive, PlayerTokens.TrackShape),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(fraction)
-                        .height(4.dp)
-                        .background(PlayerText, RoundedCornerShape(50)),
+                        .height(PlayerTokens.SeekTrackHeight)
+                        .background(PlayerText, PlayerTokens.TrackShape),
                 )
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(Spacing.xs))
             Text(
                 text = stringResource(R.string.player_seek_tick, mode, preview.tickSeconds),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tabular(),
                 color = PlayerTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -834,16 +861,74 @@ internal fun PlayerFeedbackPill(message: String) {
         text = message,
         style = MaterialTheme.typography.titleSmall.tabular(),
         color = PlayerText,
-        modifier = Modifier.background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .background(PlayerTokens.FeedbackScrim, PlayerTokens.HudShape)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
     )
+}
+
+/** 图形化亮度/音量 HUD：图标 + 标签 + 细进度条 + 百分比，替代纯文字胶囊。 */
+@Composable
+internal fun PlayerMeterHud(
+    icon: ImageVector,
+    label: String,
+    fraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    val percentText = stringResource(R.string.player_percent_format, (clamped * 100f).roundToInt())
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .width(PlayerTokens.MeterHudWidth)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+            .background(PlayerTokens.FeedbackScrim, PlayerTokens.HudShape)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+    ) {
+        Icon(icon, contentDescription = null, tint = PlayerText, modifier = Modifier.size(PlayerTokens.HudIcon))
+        Spacer(Modifier.width(Spacing.md))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PlayerText,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = percentText,
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    color = PlayerText,
+                )
+            }
+            Spacer(Modifier.height(Spacing.xs))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(PlayerTokens.MeterBarHeight)
+                    .background(PlayerTokens.TrackInactive, PlayerTokens.TrackShape),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(clamped)
+                        .height(PlayerTokens.MeterBarHeight)
+                        .background(PlayerAccent, PlayerTokens.TrackShape),
+                )
+            }
+        }
+    }
 }
 
 /** 锁定态提示：单击或长按浮层解锁；72% 黑曜石底在纯白画面仍达 7.5:1。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LockedIndicator(onUnlock: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(999.dp)
+    val shape = PlayerTokens.PillShape
+    val unlockLabel = stringResource(R.string.player_locked_hint)
     Surface(
         color = PlayerTokens.LockScrim,
         contentColor = PlayerText,
@@ -852,16 +937,21 @@ fun LockedIndicator(onUnlock: () -> Unit, modifier: Modifier = Modifier) {
         modifier = modifier
             .defaultMinSize(minHeight = PlayerTokens.MinTouchTarget)
             .clip(shape)
-            .combinedClickable(onClick = onUnlock, onLongClick = onUnlock),
+            .combinedClickable(
+                onClickLabel = unlockLabel,
+                onLongClickLabel = unlockLabel,
+                onClick = onUnlock,
+                onLongClick = onUnlock,
+            ),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
         ) {
-            Icon(Icons.Outlined.Lock, contentDescription = null, tint = PlayerText, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Outlined.Lock, contentDescription = null, tint = PlayerText, modifier = Modifier.size(Spacing.lg))
+            Spacer(Modifier.width(Spacing.xs))
             Text(
-                text = stringResource(R.string.player_locked_hint),
+                text = unlockLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = PlayerText,
             )
@@ -878,7 +968,7 @@ internal fun GestureGuideOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(PlayerTokens.GuideScrim)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -888,7 +978,7 @@ internal fun GestureGuideOverlay(
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = PlayerTokens.GuideShape,
             color = PlayerTokens.LockScrim,
             border = BorderStroke(1.dp, PlayerTokens.LockBorder),
             modifier = Modifier.padding(Spacing.xl).widthIn(max = 360.dp),
@@ -925,7 +1015,7 @@ private fun GuideRow(icon: ImageVector, text: String) {
         horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Icon(icon, contentDescription = null, tint = PlayerTokens.Warning, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = PlayerTokens.Warning, modifier = Modifier.size(PlayerTokens.HudIcon))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = PlayerText)
     }
 }
@@ -935,12 +1025,17 @@ private fun GuideRow(icon: ImageVector, text: String) {
 fun PlayerErrorBanner(message: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.background(MaterialTheme.colorScheme.errorContainer, MaterialTheme.shapes.small)
+        modifier = modifier
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .background(MaterialTheme.colorScheme.errorContainer, MaterialTheme.shapes.small)
             .padding(horizontal = PlayerTokens.GapMedium, vertical = PlayerTokens.GapSmall),
     ) {
         Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
             modifier = Modifier.weight(1f))
-        TextButton(onClick = onDismiss) { Text(stringResource(R.string.player_dismiss)) }
+        TextButton(
+            onClick = onDismiss,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+        ) { Text(stringResource(R.string.player_dismiss)) }
     }
 }
 

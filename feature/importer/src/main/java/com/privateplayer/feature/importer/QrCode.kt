@@ -1,10 +1,12 @@
 package com.privateplayer.feature.importer
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -33,30 +35,30 @@ internal fun QrCodeCard(url: String, modifier: Modifier = Modifier) {
                 0,
                 0,
                 mapOf(
-                    EncodeHintType.MARGIN to 1,
+                    EncodeHintType.MARGIN to 2,
                     EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
                     EncodeHintType.CHARACTER_SET to "UTF-8",
                 ),
             )
         }.getOrNull()
     }
+    if (matrix == null) return
     val description = stringResource(R.string.wifi_qr_description)
     Surface(
         color = Color.White,
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .size(168.dp)
             .semantics { contentDescription = description },
     ) {
-        if (matrix != null) {
-            QrMatrix(matrix)
-        }
+        QrMatrix(matrix)
     }
 }
 
 @Composable
 private fun QrMatrix(matrix: BitMatrix) {
-    Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+    Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         val cell = minOf(size.width / matrix.width, size.height / matrix.height)
         val left = (size.width - cell * matrix.width) / 2f
         val top = (size.height - cell * matrix.height) / 2f

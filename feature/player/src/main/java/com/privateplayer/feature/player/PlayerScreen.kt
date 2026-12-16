@@ -27,6 +27,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Repeat
@@ -62,7 +64,9 @@ import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -98,6 +102,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -117,6 +123,7 @@ import com.privateplayer.core.design.components.SheetActionKind
 import com.privateplayer.core.design.theme.PrivatePlayerTheme
 import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.core.playback.PlaybackStatus
 import com.privateplayer.domain.model.LeavePlayerAction
 import com.privateplayer.domain.model.PlayerOrientationMode
@@ -126,6 +133,12 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private enum class DragMode { SEEK, VOLUME, BRIGHTNESS, IGNORED }
+
+private data class MeterFeedback(
+    val icon: ImageVector,
+    val label: String,
+    val fraction: Float,
+)
 
 /** 沉浸式播放器页面：外层固定暗色主题域，避免浅色应用主题下弹层眩光。 */
 @Composable
@@ -138,6 +151,7 @@ fun PlayerScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerScreenContent(
     onBack: () -> Unit,
@@ -152,8 +166,11 @@ private fun PlayerScreenContent(
     val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
     val surfaceOwner = remember(viewModel) { Any() }
     // 手势反馈文案在组合期解析模板，回调中只做格式化，配置变化后仍取最新资源。
-    val volumeFormat = stringResource(R.string.player_gesture_volume)
-    val brightnessFormat = stringResource(R.string.player_gesture_brightness)
+    val volumeLabel = stringResource(R.string.player_gesture_volume_label)
+    val brightnessLabel = stringResource(R.string.player_gesture_brightness_label)
+    val autoBrightnessLabel = stringResource(R.string.player_auto_brightness)
+    val loadingDescription = stringResource(R.string.player_loading)
+    val unlockLayerLabel = stringResource(R.string.player_unlock_layer_label)
     val seekDeltaFormat = stringResource(R.string.player_seek_delta_format)
     val pickerUnavailableText = stringResource(R.string.player_subtitle_picker_unavailable)
     val sleepPausedText = stringResource(R.string.player_sleep_paused_hint)
@@ -176,9 +193,17 @@ private fun PlayerScreenContent(
     var lastSeekHapticAt by remember { mutableLongStateOf(0L) }
     var gestureMessage by remember { mutableStateOf<String?>(null) }
     var gestureMessageRevision by remember { mutableIntStateOf(0) }
+    var meterFeedback by remember { mutableStateOf<MeterFeedback?>(null) }
+    var meterFeedbackRevision by remember { mutableIntStateOf(0) }
     fun showFeedback(text: String) {
         gestureMessage = text
         gestureMessageRevision++
+        meterFeedback = null
+    }
+    fun showMeter(icon: ImageVector, label: String, fraction: Float) {
+        meterFeedback = MeterFeedback(icon, label, fraction)
+        meterFeedbackRevision++
+        gestureMessage = null
     }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var editingSubtitleAppearance by remember { mutableStateOf(false) }
@@ -189,12 +214,15 @@ private fun PlayerScreenContent(
     var showSleepSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var sliderScrubbing by remember { mutableStateOf(false) }
+    var interactionRevision by remember { mutableIntStateOf(0) }
+    var previousOverlayOpen by remember { mutableStateOf(false) }
     var lockedHintVisible by remember { mutableStateOf(true) }
     var lockedHintRevision by remember { mutableIntStateOf(0) }
     var manualOrientation by rememberSaveable { mutableStateOf<Int?>(null) }
     var inPip by remember { mutableStateOf(false) }
     var guideDismissed by rememberSaveable { mutableStateOf(false) }
     var muteSnapshot by remember { mutableIntStateOf(-1) }
+    val seekTapAccumulator = remember { SeekTapAccumulator() }
     val focusRequester = remember { FocusRequester() }
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -371,7 +399,7 @@ private fun PlayerScreenContent(
                     audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
                     maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                     volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVolume)
-                    showFeedback(volumeFormat.format(volume * 100 / maxVolume))
+                    showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, volume.toFloat() / maxVolume)
                     if (!seekActive) seekPreview = null
                 }
                 true
@@ -402,6 +430,13 @@ private fun PlayerScreenContent(
         }
     }
 
+    LaunchedEffect(meterFeedback, meterFeedbackRevision) {
+        if (meterFeedback != null) {
+            delay(1200)
+            meterFeedback = null
+        }
+    }
+
     LaunchedEffect(seekPreview, seekActive) {
         if (seekPreview != null && !seekActive) {
             delay(1200)
@@ -428,6 +463,7 @@ private fun PlayerScreenContent(
         speedControl.active,
         anyOverlayOpen,
         showGuide,
+        interactionRevision,
     ) {
         if (controlsVisible && state.playback.status == PlaybackStatus.PLAYING &&
             !seekActive && !sliderScrubbing && !speedControl.active && !anyOverlayOpen && !showGuide
@@ -455,7 +491,14 @@ private fun PlayerScreenContent(
         }
     }
     LaunchedEffect(state.mediaId) {
+        seekTapAccumulator.reset()
         runCatching { focusRequester.requestFocus() }
+    }
+    LaunchedEffect(anyOverlayOpen) {
+        if (previousOverlayOpen && !anyOverlayOpen) {
+            runCatching { focusRequester.requestFocus() }
+        }
+        previousOverlayOpen = anyOverlayOpen
     }
 
     fun adjustVolumeBy(delta: Int) {
@@ -465,7 +508,7 @@ private fun PlayerScreenContent(
         val next = (manager.getStreamVolume(AudioManager.STREAM_MUSIC) + delta).coerceIn(0, max)
         manager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
         volume = next
-        showFeedback(volumeFormat.format(next * 100 / max))
+        showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, next.toFloat() / max)
     }
 
     fun toggleMute() {
@@ -481,7 +524,7 @@ private fun PlayerScreenContent(
         }
         manager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
         volume = next
-        showFeedback(volumeFormat.format(next * 100 / max))
+        showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, next.toFloat() / max)
     }
 
     val handleGesture: (PlayerGesture) -> Unit = { gesture ->
@@ -494,9 +537,14 @@ private fun PlayerScreenContent(
                         if (!state.locked && state.playback.durationMs > 0L) {
                             val rewind = gesture == PlayerGesture.DoubleTap.Rewind
                             val seconds = state.playbackPrefs.seekStepSeconds
+                            val accumulatedSeconds = seekTapAccumulator.add(
+                                stepDirection = if (rewind) -1 else 1,
+                                stepSeconds = seconds,
+                                nowMs = SystemClock.uptimeMillis(),
+                            )
                             viewModel.seekBy((if (rewind) -seconds else seconds) * 1_000L)
                             seekPreview = null
-                            showFeedback(seekDeltaFormat.format(if (rewind) "−" else "+", seconds.toString()))
+                            showFeedback(seekDeltaFormat.format(if (rewind) "−" else "+", accumulatedSeconds.toString()))
                         }
                     }
 
@@ -509,6 +557,7 @@ private fun PlayerScreenContent(
                         dragOnLeftHalf = gesture.position.x < gesture.size.width / 2f
                         baseSeekMs = viewModel.currentPositionMs()
                         baseSeekMediaId = state.mediaId
+                        seekTapAccumulator.reset()
                         seekPreview = null
                         seekActive = false
                         seekPeakVelocity = 0f
@@ -567,16 +616,22 @@ private fun PlayerScreenContent(
                             }
 
                             DragMode.BRIGHTNESS -> {
-                                brightness = (baseBrightness - gesture.dyFraction).coerceIn(0.05f, 1f)
-                                applyBrightness(activity, brightness)
-                                showFeedback(brightnessFormat.format((brightness * 100).toInt()))
+                                val next = (baseBrightness - gesture.dyFraction).coerceIn(0f, 1f)
+                                brightness = next
+                                if (next <= 0f) {
+                                    applyBrightness(activity, WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+                                    showFeedback(autoBrightnessLabel)
+                                } else {
+                                    applyBrightness(activity, next)
+                                    showMeter(Icons.Outlined.Brightness6, brightnessLabel, next)
+                                }
                             }
 
                             DragMode.VOLUME -> {
                                 volume = (baseVolume - gesture.dyFraction * maxVolume * 1.5f).roundToInt()
                                     .coerceIn(0, maxVolume)
                                 audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
-                                showFeedback(volumeFormat.format(volume * 100 / maxVolume))
+                                showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, volume.toFloat() / maxVolume)
                             }
                             DragMode.IGNORED -> Unit
                         }
@@ -619,7 +674,7 @@ private fun PlayerScreenContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(PlayerTokens.Scrim)
             .focusRequester(focusRequester)
             .focusable()
             .onKeyEvent { event ->
@@ -717,23 +772,42 @@ private fun PlayerScreenContent(
                 onSurfaceDestroyed = { viewModel.detachSurface(surfaceOwner, it) },
             )
 
-            if (state.isLoading) {
+            if (state.isLoading && !controlsVisible) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.CircularProgressIndicator(color = Color.White)
+                    CircularProgressIndicator(
+                        color = PlayerTokens.Text,
+                        modifier = Modifier.semantics { contentDescription = loadingDescription },
+                    )
                 }
             }
         }
         val preview = seekPreview
         val message = gestureMessage
+        val meter = meterFeedback
         val showReplay = state.playback.status == PlaybackStatus.ENDED && state.controlsVisible && !state.locked
-        if (state.error == null && state.surfaceHoldSpeed == null && !speedControl.expanded && (preview != null || message != null || showReplay)) {
+        if (state.error == null && state.surfaceHoldSpeed == null && !speedControl.expanded &&
+            (preview != null || meter != null || message != null || showReplay)
+        ) {
             PlayerFeedbackLayer {
                 when {
                     preview != null -> PlayerSeekGestureOverlay(preview)
+                    meter != null -> PlayerMeterHud(meter.icon, meter.label, meter.fraction)
                     message != null -> PlayerFeedbackPill(message)
-                    else -> Surface(color = Color.Black.copy(alpha = 0.7f), shape = MaterialTheme.shapes.medium, onClick = viewModel::playPause) {
-                        Text(stringResource(R.string.player_ended_replay), style = MaterialTheme.typography.titleSmall, color = Color.White,
-                            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md))
+                    else -> Surface(
+                        color = PlayerTokens.ReplayScrim,
+                        shape = MaterialTheme.shapes.medium,
+                        onClick = viewModel::playPause,
+                        modifier = Modifier.defaultMinSize(
+                            minWidth = PlayerTokens.MinTouchTarget,
+                            minHeight = PlayerTokens.MinTouchTarget,
+                        ),
+                    ) {
+                        Text(
+                            stringResource(R.string.player_ended_replay),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlayerTokens.Text,
+                            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                        )
                     }
                 }
             }
@@ -746,11 +820,11 @@ private fun PlayerScreenContent(
                 AnimatedVisibility(visible = topBarVisible, enter = fadeIn(), exit = fadeOut()) {
                     PlayerTopBar(
                         title = state.title,
-                        onBack = closePlayer,
-                        onRotate = cycleOrientation,
-                        onOpenSubtitle = { showSubtitleSheet = true },
-                        onOpenMore = { showMoreSheet = true },
-                        onEnterPip = if (pipSupported) ({ enterPip(); Unit }) else null,
+                        onBack = { interactionRevision++; closePlayer() },
+                        onRotate = { interactionRevision++; cycleOrientation() },
+                        onOpenSubtitle = { interactionRevision++; showSubtitleSheet = true },
+                        onOpenMore = { interactionRevision++; showMoreSheet = true },
+                        onEnterPip = if (pipSupported) ({ interactionRevision++; enterPip(); Unit }) else null,
                         hasNonDefaultState = state.sleepTimer != SleepTimerState.Off ||
                             state.playback.aspect != state.playbackPrefs.defaultAspect,
                         hasSubtitleState = state.subtitleDelayMs != 0L,
@@ -767,13 +841,25 @@ private fun PlayerScreenContent(
                             val duration = state.playback.durationMs
                             if (duration > 0) viewModel.seekTo((fraction * duration).toLong())
                         },
-                        onScrubbingChanged = { sliderScrubbing = it },
-                        onSeekBack = { viewModel.seekBy(-state.playbackPrefs.seekStepSeconds * 1_000L) },
-                        onSeekForward = { viewModel.seekBy(state.playbackPrefs.seekStepSeconds * 1_000L) },
-                        onPlayPause = viewModel::playPause,
+                        onScrubbingChanged = {
+                            sliderScrubbing = it
+                            if (!it) interactionRevision++
+                        },
+                        onSeekBack = {
+                            interactionRevision++
+                            viewModel.seekBy(-state.playbackPrefs.seekStepSeconds * 1_000L)
+                        },
+                        onSeekForward = {
+                            interactionRevision++
+                            viewModel.seekBy(state.playbackPrefs.seekStepSeconds * 1_000L)
+                        },
+                        onPlayPause = {
+                            interactionRevision++
+                            viewModel.playPause()
+                        },
                         speedControl = { modifier -> PlayerSpeedButton(state.playback.speed, speedControl, modifier) },
-                        onOpenQueue = { showQueueSheet = true },
-                        onLock = viewModel::toggleLock,
+                        onOpenQueue = { interactionRevision++; showQueueSheet = true },
+                        onLock = { interactionRevision++; viewModel.toggleLock() },
                     )
                 }
             }
@@ -823,6 +909,7 @@ private fun PlayerScreenContent(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
+                        onClickLabel = unlockLayerLabel,
                     ) { lockedHintRevision++ },
             ) {
                 AnimatedVisibility(
@@ -932,37 +1019,50 @@ private fun PlayerScreenContent(
             SleepTimerState.EndOfEpisode -> SleepTimerOption.END_OF_EPISODE
             is SleepTimerState.Countdown -> timer.option
         }
-        ActionSheet(
-            title = stringResource(R.string.player_sleep_timer),
-            immersive = true,
-            actions = SleepTimerOption.entries.map { option ->
-                SheetAction(
-                    label = stringResource(option.labelRes),
-                    icon = Icons.Outlined.Bedtime,
-                    kind = SheetActionKind.SingleChoice,
-                    selected = option == currentOption,
-                    supportingText = if (option == currentOption && state.sleepTimer is SleepTimerState.Countdown) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSleepSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            ImmersiveSheetWindowEffect()
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.lg)) {
+                Text(
+                    text = stringResource(R.string.player_sleep_timer),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                )
+                SleepTimerOption.entries.forEach { option ->
+                    val remaining = if (option == currentOption && state.sleepTimer is SleepTimerState.Countdown) {
                         stringResource(
                             R.string.player_sleep_remaining,
                             formatDuration((state.sleepTimer as SleepTimerState.Countdown).remainingSeconds * 1_000L),
                         )
                     } else {
                         null
-                    },
-                    onClick = {
-                        viewModel.setSleepTimer(option) { showFeedback(sleepPausedText) }
-                        showSleepSheet = false
-                    },
-                )
-            },
-            onDismiss = { showSleepSheet = false },
-        )
+                    }
+                    SelectionRow(
+                        label = stringResource(option.labelRes),
+                        selected = option == currentOption,
+                        icon = Icons.Outlined.Bedtime,
+                        supportingText = remaining,
+                        onClick = {
+                            viewModel.setSleepTimer(option) { showFeedback(sleepPausedText) }
+                            showSleepSheet = false
+                        },
+                    )
+                }
+            }
+        }
     }
 
     if (showQueueSheet) {
         PlaybackQueueSheet(
             state = state,
-            onSelectItem = viewModel::playQueueItem,
+            onSelectItem = { index ->
+                viewModel.playQueueItem(index)
+                showQueueSheet = false
+            },
             onPlayPrevious = {
                 viewModel.playPrevious()
                 showQueueSheet = false
@@ -973,7 +1073,6 @@ private fun PlayerScreenContent(
             },
             onSelectMode = { mode ->
                 viewModel.setPlayMode(mode)
-                showQueueSheet = false
             },
             onDismiss = { showQueueSheet = false },
         )
@@ -1097,7 +1196,14 @@ fun moreSheetActions(
  * 单选语义保持一致（F-16）。
  */
 @Composable
-internal fun SelectionRow(label: String, selected: Boolean, maxLines: Int = 1, onClick: () -> Unit) {
+internal fun SelectionRow(
+    label: String,
+    selected: Boolean,
+    maxLines: Int = 1,
+    icon: ImageVector? = null,
+    supportingText: String? = null,
+    onClick: () -> Unit,
+) {
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.secondaryContainer
     } else {
@@ -1116,16 +1222,37 @@ internal fun SelectionRow(label: String, selected: Boolean, maxLines: Int = 1, o
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = PlayerTokens.MinTouchTarget)
+                .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = titleColor,
-                maxLines = maxLines,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = titleColor,
+                    modifier = Modifier.padding(end = Spacing.md),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = titleColor,
+                    maxLines = maxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (supportingText != null) {
+                    Text(
+                        text = supportingText,
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = titleColor.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             if (selected) {
                 Icon(
                     Icons.Outlined.Check,
@@ -1178,6 +1305,8 @@ fun PlaybackQueueSheet(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
             )
+            HorizontalDivider()
+            QueueSectionTitle(stringResource(R.string.player_queue_section_list))
             if (state.queue.isNotEmpty()) {
                 LazyColumn(
                     state = listState,
@@ -1197,7 +1326,8 @@ fun PlaybackQueueSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(Spacing.sm))
+            HorizontalDivider()
+            QueueSectionTitle(stringResource(R.string.player_queue_section_quick))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 modifier = Modifier
@@ -1207,7 +1337,7 @@ fun PlaybackQueueSheet(
                 QueueActionButton(
                     label = stringResource(R.string.player_previous),
                     icon = Icons.Outlined.SkipPrevious,
-                    enabled = state.queueIndex > 0 || (state.playMode == PlayMode.REPEAT_ALL && state.queue.size > 1),
+                    enabled = state.hasPrevious,
                     onClick = onPlayPrevious,
                     modifier = Modifier.weight(1f),
                 )
@@ -1219,16 +1349,28 @@ fun PlaybackQueueSheet(
                     modifier = Modifier.weight(1f),
                 )
             }
-            Spacer(Modifier.height(Spacing.sm))
+            HorizontalDivider(modifier = Modifier.padding(top = Spacing.sm))
+            QueueSectionTitle(stringResource(R.string.player_queue_section_mode))
             PlayMode.entries.forEach { mode ->
                 SelectionRow(
                     label = stringResource(mode.labelRes),
                     selected = mode == state.playMode,
+                    icon = mode.icon,
                     onClick = { onSelectMode(mode) },
                 )
             }
         }
     }
+}
+
+@Composable
+private fun QueueSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+    )
 }
 
 /** 队列面板中的上一集/下一集动作行：是动作不是选择，不带任何勾选标记。 */
@@ -1240,12 +1382,15 @@ private fun QueueActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val contentAlpha = if (enabled) 1f else 0.38f
+    val contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
+    val iconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(Radius.thumbnail),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        contentColor = contentColor,
         modifier = modifier.heightIn(min = Spacing.xxxl),
     ) {
         Row(
@@ -1253,9 +1398,9 @@ private fun QueueActionButton(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.md),
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(icon, contentDescription = null, tint = iconColor)
             Spacer(Modifier.width(Spacing.sm))
-            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            Text(text = label, style = MaterialTheme.typography.bodyMedium, color = contentColor)
         }
     }
 }

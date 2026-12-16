@@ -32,6 +32,7 @@
     queueList: byId("queue-list"),
     toast: byId("toast"),
     announcement: byId("announcement"),
+    securityNoticeText: byId("security-notice-text"),
     dialog: byId("action-dialog"),
     form: byId("action-form"),
     dialogTitle: byId("dialog-title"),
@@ -134,12 +135,26 @@
     if (withToast) showToast(message);
   }
 
+  let authReloading = false;
+
+  function handleUnauthorized() {
+    if (authReloading) return;
+    authReloading = true;
+    const message = "访问口令已失效，请重新验证。";
+    announce(message, true);
+    window.setTimeout(() => window.location.reload(), 800);
+  }
+
   // 主题初始化与手动切换（优先用户记忆，默认跟随系统）
   function isEffectiveDark() {
     const attr = document.documentElement.dataset.theme;
     if (attr === "dark") return true;
     if (attr === "light") return false;
     return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+
+  function syncThemeToggle() {
+    if (ui.themeToggle) ui.themeToggle.setAttribute("aria-pressed", String(isEffectiveDark()));
   }
 
   function initTheme() {
@@ -151,6 +166,7 @@
     } catch {
       // 忽略受限环境下的 localStorage 异常
     }
+    syncThemeToggle();
   }
 
   function toggleTheme() {
@@ -161,7 +177,8 @@
     } catch {
       // 忽略存储异常
     }
-    showToast(next === "dark" ? "已切换为深色主题" : "已切换为浅色主题");
+    syncThemeToggle();
+    announce(next === "dark" ? "已切换为深色主题" : "已切换为浅色主题", true);
   }
 
   function initSort() {
@@ -183,7 +200,24 @@
     ui.connectionError.hidden = connected;
   }
 
-  function updateStorageBadge(freeBytes) {
+  const noticeOpenText = "HTTP 明文传输，无需登录。仅在可信网络使用，能连接的设备可读写和删除文件。";
+  const noticePinText = "当前服务已启用访问口令，但仍为局域网 HTTP 明文传输，请在可信网络使用。";
+
+  function updateSecurityNotice(pinRequired) {
+    if (!ui.securityNoticeText) return;
+    ui.securityNoticeText.textContent = pinRequired ? noticePinText : noticeOpenText;
+  }
+
+  async function updateStorageBadge(freeBytes) {
+    if (freeBytes === undefined) {
+      try {
+        const config = await api("/api/config");
+        if (typeof config.pinRequired === "boolean") updateSecurityNotice(config.pinRequired);
+        freeBytes = config.freeBytes;
+      } catch {
+        return;
+      }
+    }
     if (!ui.storageBadge || !ui.storageFreeText) return;
     const value = Number(freeBytes);
     if (Number.isFinite(value) && value >= 0) {
@@ -230,6 +264,10 @@
       throw new Error("无法连接文件服务，请检查手机服务和网络");
     } finally {
       window.clearTimeout(timer);
+    }
+    if (response.status === 401) {
+      handleUnauthorized();
+      throw new Error("访问口令已失效，请重新验证。");
     }
     const body = parseJson(text);
     setConnection(body !== null && typeof body === "object");
@@ -379,7 +417,13 @@
     }
     const management = element("details", "entry-management");
     management.addEventListener("toggle", () => {
-      if (management.open) closeOpenMenus(management);
+      if (!management.open) {
+        management.classList.remove("flip-up");
+        return;
+      }
+      closeOpenMenus(management);
+      const spaceBelow = window.innerHeight - management.getBoundingClientRect().bottom;
+      management.classList.toggle("flip-up", spaceBelow < 220);
     });
     const toggle = element("summary", "", "管理");
     toggle.setAttribute("aria-label", `管理：${entry.name}`);
@@ -543,6 +587,7 @@
       const config = await api("/api/config");
       if (typeof config.initialPath !== "string") throw new Error("设备没有返回有效的初始文件夹");
       if (config.freeBytes !== undefined) updateStorageBadge(config.freeBytes);
+      if (typeof config.pinRequired === "boolean") updateSecurityNotice(config.pinRequired);
       configLoaded = true;
       if (sequence !== filesSequence) return;
       await loadFiles(config.initialPath);
@@ -628,6 +673,7 @@
       danger: true,
       submit: async () => {
         await api("/api/delete", { path, type, device, inode }, "POST");
+        updateStorageBadge();
         return "已删除。";
       },
     });
@@ -942,6 +988,11 @@
         updateControls();
       });
       request.addEventListener("load", () => {
+        if (request.status === 401) {
+          handleUnauthorized();
+          finish({ kind: "failed", detail: "访问口令已失效，请重新验证。" });
+          return;
+        }
         setConnection(true);
         const body = parseJson(request.responseText);
         if (request.status < 200 || request.status >= 300 || (body && body.error)) {
@@ -990,6 +1041,7 @@
       item.progressRow.hidden = true;
       setState(item, "completed", taskStateLabels[result.state], detail);
       scheduleDirectoryRefresh(item.path);
+      updateStorageBadge();
       return true;
     }
     if (result.state === "FAILED" || result.state === "CANCELED") {
@@ -1198,7 +1250,20 @@
     if (!event.target.closest("details.entry-management")) closeOpenMenus();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeOpenMenus();
+    if (event.key !== "Escape") return;
+    const openMenus = Array.from(ui.filesList.querySelectorAll("details.entry-management[open]"));
+    if (openMenus.length === 0) return;
+    const focused = document.activeElement;
+    const owner = focused && typeof focused.closest === "function"
+      ? focused.closest("details.entry-management")
+      : null;
+    const target = openMenus.includes(owner) ? owner : openMenus[openMenus.length - 1];
+    openMenus.forEach((menu) => { menu.open = false; });
+    const summary = target.querySelector("summary");
+    if (summary) {
+      summary.focus();
+      event.preventDefault();
+    }
   });
 
   ui.fileInput.addEventListener("change", () => {

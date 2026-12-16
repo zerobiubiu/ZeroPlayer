@@ -1,12 +1,17 @@
 package com.privateplayer.feature.player
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.privateplayer.core.design.theme.Obsidian
 import com.privateplayer.core.design.theme.PrismAmber
 import com.privateplayer.core.design.theme.PrismIndigo
+import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 
 /**
@@ -51,6 +56,48 @@ object PlayerTokens {
     /** 进度条未激活轨道：28% 白。 */
     val TrackInactive: Color = Color.White.copy(alpha = 0.28f)
 
+    /** 进度条缓冲轨：45% 白。 */
+    val BufferedTrack: Color = Text.copy(alpha = 0.45f)
+
+    /** 顶部渐变遮罩（0.82 → 0.45 → 0），亮画面下片名与按钮仍清晰。 */
+    val TopBarGradient: Brush = Brush.verticalGradient(
+        0f to Scrim.copy(alpha = 0.82f),
+        0.55f to Scrim.copy(alpha = 0.45f),
+        1f to Color.Transparent,
+    )
+
+    /** 底部渐变遮罩（0 → 0.55 → 0.90），亮画面下时间与进度仍清晰。 */
+    val BottomBarGradient: Brush = Brush.verticalGradient(
+        0f to Color.Transparent,
+        0.45f to Scrim.copy(alpha = 0.55f),
+        1f to Scrim.copy(alpha = 0.90f),
+    )
+
+    /** 浮层 HUD 遮罩：92% 黑。 */
+    val HudScrim: Color = Scrim.copy(alpha = 0.92f)
+
+    /** 轻量反馈胶囊遮罩：62% 黑。 */
+    val FeedbackScrim: Color = Scrim.copy(alpha = 0.62f)
+
+    /** 手势引导遮罩：55% 黑。 */
+    val GuideScrim: Color = Scrim.copy(alpha = 0.55f)
+
+    /** 片尾重播按钮遮罩：70% 黑。 */
+    val ReplayScrim: Color = Scrim.copy(alpha = 0.70f)
+
+    /** 文字阴影：顶部片名与底栏时间在亮画面上的可读性保障。 */
+    val TextShadow: Shadow = Shadow(
+        color = Scrim.copy(alpha = 0.65f),
+        offset = Offset(0f, 1f),
+        blurRadius = 4f,
+    )
+
+    /** 常用圆角语义：HUD/气泡、胶囊、引导卡片与进度轨。 */
+    val HudShape: RoundedCornerShape = RoundedCornerShape(Radius.thumbnail)
+    val PillShape: RoundedCornerShape = RoundedCornerShape(Radius.pill)
+    val GuideShape: RoundedCornerShape = RoundedCornerShape(Radius.card)
+    val TrackShape: RoundedCornerShape = RoundedCornerShape(Radius.pill)
+
     // 关键尺寸（触控目标 ≥48dp，F-36）。
     val TransportSize: Dp = 48.dp
     val TransportLargeSize: Dp = 56.dp
@@ -63,10 +110,19 @@ object PlayerTokens {
     val SpeedFanRadius: Dp = 224.dp
     val SpeedBubbleLift: Dp = 52.dp
 
+    /** 进度条与 HUD 尺寸。 */
+    val SeekTrackHeight: Dp = 4.dp
+    val SeekTrackHeightActive: Dp = 6.dp
+    val SeekThumbSize: Dp = 14.dp
+    val SeekThumbSizeActive: Dp = 18.dp
+    val MeterBarHeight: Dp = 4.dp
+    val MeterHudWidth: Dp = 220.dp
+    val HudIcon: Dp = 20.dp
+
     // 间距复用应用刻度。
     val GapSmall: Dp = Spacing.sm
     val GapMedium: Dp = Spacing.md
     val GapLarge: Dp = Spacing.lg
-    val BottomBarHorizontal: Dp = 20.dp
-    val BottomBarTop: Dp = 28.dp
+    val BottomBarHorizontal: Dp = Spacing.lg
+    val BottomBarTop: Dp = Spacing.xl
 }

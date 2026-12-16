@@ -9,6 +9,7 @@ import com.privateplayer.core.playback.PlaybackEvent
 import com.privateplayer.core.playback.PlaybackSnapshot
 import com.privateplayer.core.playback.PlaybackSource
 import com.privateplayer.core.playback.PlaybackStatus
+import com.privateplayer.core.playback.session.QueueNavigationState
 import com.privateplayer.core.playback.session.SessionMedia
 import com.privateplayer.domain.model.AppSettings
 import com.privateplayer.domain.model.GesturePreferences
@@ -34,7 +35,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -49,18 +52,59 @@ object PlayerRouteArgs {
 /** 媒体记录中表示“用户主动关闭字幕”的哨兵值；轨道 ID 均为数字，不会冲突。 */
 internal const val SUBTITLE_OFF = "off"
 
-/** 播放模式。文案由界面按 [labelRes] 解析。 */
-enum class PlayMode(@StringRes val labelRes: Int) {
-    SEQUENTIAL(R.string.player_mode_sequential),
-    REPEAT_ONE(R.string.player_mode_repeat_one),
-    REPEAT_ALL(R.string.player_mode_repeat_all),
-    SHUFFLE(R.string.player_mode_shuffle),
-}
+/** 播放模式与领域层统一；保留包内别名以兼容既有调用。 */
+typealias PlayMode = com.privateplayer.domain.model.PlayMode
 
 data class QueueItem(
     val mediaId: Long,
     val path: String,
 )
+
+/** 播完当前条目后的会话动作；由播放模式与全局自动续播开关共同决定。 */
+internal sealed interface EndedAction {
+    data object Stop : EndedAction
+    data object RepeatCurrent : EndedAction
+    data class PlayIndex(val index: Int) : EndedAction
+}
+
+internal fun decideEndedAction(
+    playMode: PlayMode,
+    autoPlayNext: Boolean,
+    queueSize: Int,
+    queueIndex: Int,
+    nextRandomIndex: () -> Int,
+): EndedAction {
+    if (queueSize <= 0) return EndedAction.Stop
+    return when (playMode) {
+        PlayMode.REPEAT_ONE -> EndedAction.RepeatCurrent
+        PlayMode.SEQUENTIAL -> when {
+            !autoPlayNext -> EndedAction.Stop
+            queueIndex < queueSize - 1 -> EndedAction.PlayIndex(queueIndex + 1)
+            else -> EndedAction.Stop
+        }
+        PlayMode.REPEAT_ALL -> EndedAction.PlayIndex(
+            if (queueIndex in 0 until queueSize - 1) queueIndex + 1 else 0,
+        )
+        PlayMode.SHUFFLE -> EndedAction.PlayIndex(nextRandomIndex().coerceIn(0, queueSize - 1))
+    }
+}
+
+internal fun persistPlayMode(
+    scope: CoroutineScope,
+    settingsRepository: SettingsRepository,
+    mode: PlayMode,
+    onError: (Exception) -> Unit,
+) {
+    scope.launch {
+        try {
+            settingsRepository.setPlayMode(mode)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            onError(error)
+        }
+    }
+}
 
 /** 睡眠定时预设档位。 */
 enum class SleepTimerOption(@StringRes val labelRes: Int, val durationMinutes: Int?) {
@@ -111,6 +155,12 @@ data class PlayerUiState(
             PlayMode.REPEAT_ALL, PlayMode.SHUFFLE -> queue.size > 1
             else -> queueIndex < queue.lastIndex
         }
+
+    val hasPrevious: Boolean
+        get() = when (playMode) {
+            PlayMode.REPEAT_ALL -> queue.size > 1
+            else -> queueIndex > 0
+        }
 }
 
 /** 与 MediaSessionService 同生共死的播放业务；页面不拥有引擎。 */
@@ -131,6 +181,8 @@ internal class PlaybackSession(
     private val context: Context,
 ) {
     @Volatile private var currentMedia: Media? = null
+    /** 本会话内用户是否已主动选择播放模式；避免初始化装载覆盖刚选中的模式。 */
+    @Volatile private var playModeChosen = false
     /** 本次装载是否已按媒体记录恢复过字幕选择。 */
     private var subtitleSelectionRestored = false
     private val firstSubtitleStyle = CompletableDeferred<Unit>()
@@ -185,6 +237,12 @@ internal class PlaybackSession(
     fun currentTreePath(): String? = currentMedia?.relativePath?.removePrefix("media/")
 
     init {
+        scope.launch {
+            state
+                .map { QueueNavigationState(hasPrevious = it.hasPrevious, hasNext = it.hasNext) }
+                .distinctUntilChanged()
+                .collect { engine.updateQueueNavigation(it) }
+        }
         observeEngine()
         scope.launch(ioDispatcher) {
             for (request in speedRequests) {
@@ -288,6 +346,7 @@ internal class PlaybackSession(
                             gesturePrefs = settings.gesture,
                             subtitlePrefs = settings.subtitle,
                             autoPlayNext = settings.playback.autoPlayNext,
+                            playMode = if (!playModeChosen && currentMedia == null) settings.playback.playMode else it.playMode,
                         )
                     }
                     if (first) firstSubtitleStyle.complete(Unit)
@@ -441,7 +500,7 @@ internal class PlaybackSession(
             it.copy(
                 queue = queue,
                 queueIndex = index,
-                playMode = if (currentMedia == null) PlayMode.SEQUENTIAL else it.playMode,
+                playMode = if (!playModeChosen && currentMedia == null) settings.playback.playMode else it.playMode,
                 autoPlayNext = settings.playback.autoPlayNext,
             )
         }
@@ -598,18 +657,26 @@ internal class PlaybackSession(
                         sleepTimerJob = null
                         state.update { it.copy(sleepTimer = SleepTimerState.Off) }
                     }
-                    val continued = when {
-                        stopForSleep -> false
-                        state.value.playMode == PlayMode.REPEAT_ONE -> {
+                    val queue = state.value.queue
+                    val action = if (stopForSleep) {
+                        EndedAction.Stop
+                    } else {
+                        decideEndedAction(
+                            playMode = state.value.playMode,
+                            autoPlayNext = settings.playback.autoPlayNext,
+                            queueSize = queue.size,
+                            queueIndex = state.value.queueIndex,
+                            nextRandomIndex = ::randomIndex,
+                        )
+                    }
+                    val continued = when (action) {
+                        EndedAction.Stop -> false
+                        EndedAction.RepeatCurrent -> {
                             engine.seekTo(0L)
                             engine.play()
                             true
                         }
-                        !settings.playback.autoPlayNext -> false
-                        state.value.playMode == PlayMode.SHUFFLE -> playQueueIndex(randomIndex(), settings)
-                        state.value.queueIndex < state.value.queue.lastIndex -> playQueueIndex(state.value.queueIndex + 1, settings)
-                        state.value.playMode == PlayMode.REPEAT_ALL && state.value.queue.isNotEmpty() -> playQueueIndex(0, settings)
-                        else -> false
+                        is EndedAction.PlayIndex -> playQueueIndex(action.index, settings)
                     }
                     if (!continued) engine.pause()
                 } catch (cancellation: CancellationException) {
@@ -900,7 +967,16 @@ internal class PlaybackSession(
     }
 
     fun setPlayMode(mode: PlayMode) {
+        playModeChosen = true
         state.update { it.copy(playMode = mode) }
+        persistPlayMode(scope, settingsRepository, mode) { error ->
+            reportError(
+                context.getString(
+                    R.string.player_error_save_play_mode,
+                    error.message ?: context.getString(R.string.player_unknown_error),
+                ),
+            )
+        }
     }
 
     fun playNext() {
@@ -1043,6 +1119,7 @@ internal class PlaybackSession(
         pausedPersistJob = null
         persistProgress()
         mutableMedia.value = null
+        engine.updateQueueNavigation(QueueNavigationState(hasPrevious = false, hasNext = false))
         synchronized(speedLock) { withdrawSpeedGestureLocked() }
         speedRequests.close()
         engine.pause()
