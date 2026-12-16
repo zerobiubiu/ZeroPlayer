@@ -77,6 +77,7 @@ bash tools/verify-release-apk.sh "$APK" "$ANDROID_HOME/build-tools/36.0.0" "$VER
 
 ## 约束
 
+- 本地结束打包用 `:app:assembleRelease`，不打 debug 包。CI 的 `main` / PR 仍构建调试包。
 - 不做 ABI 拆分，也不上传 Google Play；单个通用 APK 含全部原生库。
 - 流水线不跑设备测试：`connected*AndroidTest` 会卸载应用并清空私有数据，只在可丢弃模拟器上手动执行。
 - 草稿保留 GitHub 自动生成的比较链接；公开前按 `docs/CHANGELOG.md` 补充面向用户的简体中文要点和本标签的版本记录入口。
