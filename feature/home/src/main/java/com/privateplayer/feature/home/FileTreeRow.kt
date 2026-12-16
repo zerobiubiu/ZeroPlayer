@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
@@ -67,6 +68,7 @@ import com.privateplayer.core.design.components.FileAction
 import com.privateplayer.core.design.components.FileActionMenuContent
 import com.privateplayer.core.design.components.MediaThumbnail
 import com.privateplayer.core.design.components.rememberFileActionMenuGroups
+import com.privateplayer.core.design.R as DesignR
 import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.design.theme.tabular
@@ -349,29 +351,50 @@ internal fun FileTreeRow(
                         }
                     }
                 },
-                trailingContent = if (!selectionMode && progressPercent != null) {
+                trailingContent = if (
+                    !selectionMode &&
+                    (progressPercent != null || (entry.isVideo && entry.isFavorite))
+                ) {
                     {
-                        val active = progressPercent > 0
-                        val progressDescription = stringResource(R.string.home_video_progress_description, progressPercent)
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (active) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            modifier = Modifier.semantics { contentDescription = progressDescription },
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                         ) {
-                            Text(
-                                text = stringResource(R.string.home_video_progress_percent, progressPercent),
-                                style = MaterialTheme.typography.labelMedium.tabular(),
-                                color = if (active) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.padding(horizontal = Spacing.sm, vertical = 2.dp),
-                            )
+                            if (entry.isVideo && entry.isFavorite) {
+                                Icon(
+                                    imageVector = Icons.Filled.Favorite,
+                                    contentDescription = stringResource(DesignR.string.design_favorite),
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            if (progressPercent != null) {
+                                val active = progressPercent > 0
+                                val progressDescription = stringResource(
+                                    R.string.home_video_progress_description,
+                                    progressPercent,
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    modifier = Modifier.semantics { contentDescription = progressDescription },
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_video_progress_percent, progressPercent),
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
+                                        color = if (active) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = Spacing.sm, vertical = 2.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {

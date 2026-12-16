@@ -5,6 +5,8 @@
     <string name="detail_file_info">文件信息</string>
     <string name="detail_more">更多</string>
     <string name="detail_play">播放</string>
+    <string name="detail_resume">继续播放</string>
+    <string name="detail_not_found">视频不存在或已被移除</string>
     <string name="detail_progress_format">观看进度 %1$s</string>
     <string name="detail_group_file">文件</string>
     <string name="detail_group_video">视频</string>

@@ -1,6 +1,7 @@
 package com.privateplayer.feature.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +67,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -79,7 +82,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -119,6 +126,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /** 首页与网页共享私有文件树，播放进度等信息由数据层维护。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     onOpenMedia: (Long) -> Unit,
@@ -134,6 +142,7 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingMessage by remember { mutableStateOf<HomeMessage?>(null) }
     var dialog by remember(state.currentDirectory) { mutableStateOf<HomeDialog?>(null) }
@@ -148,6 +157,12 @@ fun HomeScreen(
     val selectionMode = selection.isNotEmpty()
     val allSelected = state.entries.isNotEmpty() && state.entries.all { selection.containsKey(it.path) }
     val undoLabel = stringResource(R.string.home_undo_trash)
+    val undoTimeoutMillis = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+        5_000L,
+        containsIcons = false,
+        containsText = true,
+        containsControls = true,
+    ) ?: 5_000L
     val failuresLabel = stringResource(R.string.home_batch_failures)
     val messageText = pendingMessage?.let { message ->
         val summary = stringResource(message.labelRes(), *message.formatArgs())
@@ -162,6 +177,11 @@ fun HomeScreen(
     }
     LaunchedEffect(state.searching) {
         if (state.searching) openedSwipePath = null
+    }
+    LaunchedEffect(state.searchScope, state.searchType) {
+        if (state.searchScope == HomeSearchScope.GLOBAL && state.searchType == HomeSearchType.VIDEO) {
+            viewModel.setSearchType(HomeSearchType.ALL)
+        }
     }
     DisposableEffect(Unit) { onDispose { onSelectionModeChange(false) } }
 
@@ -258,7 +278,7 @@ fun HomeScreen(
         val duration = if (undoIds.isNotEmpty()) SnackbarDuration.Indefinite else SnackbarDuration.Short
         val timeoutJob = if (undoIds.isNotEmpty()) {
             launch {
-                delay(5_000L)
+                delay(undoTimeoutMillis)
                 snackbarHostState.currentSnackbarData?.dismiss()
             }
         } else null
@@ -281,7 +301,7 @@ fun HomeScreen(
     val selectedEntries = selection.values.toList()
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
@@ -329,6 +349,7 @@ fun HomeScreen(
                         searching = state.searching,
                         searchQuery = state.searchQuery,
                         searchScope = state.searchScope,
+                        scrollBehavior = scrollBehavior,
                         enabled = !state.isWorking,
                         onBack = viewModel::navigateUp,
                         onToggleSearch = viewModel::setSearching,
@@ -425,7 +446,12 @@ fun HomeScreen(
                             contentPadding = PaddingValues(bottom = if (bottomFabInset) Spacing.fabInset else Spacing.xl),
                         ) {
                             items(state.globalResults, key = { it.media.id }, contentType = { "global" }) { result ->
-                                GlobalSearchResultRow(result = result, onClick = { onPlayMedia(result.media.id) })
+                                GlobalSearchResultRow(
+                                    result = result,
+                                    onClick = {
+                                        if (openVideoToDetail) onOpenMedia(result.media.id) else onPlayMedia(result.media.id)
+                                    },
+                                )
                             }
                         }
                     }
@@ -704,6 +730,11 @@ private fun SearchFilterBar(
     onScopeChange: (HomeSearchScope) -> Unit,
     onTypeChange: (HomeSearchType) -> Unit,
 ) {
+    val typeOptions = if (scope == HomeSearchScope.GLOBAL) {
+        listOf(HomeSearchType.ALL, HomeSearchType.UNWATCHED, HomeSearchType.FAVORITE)
+    } else {
+        HomeSearchType.entries
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -723,8 +754,13 @@ private fun SearchFilterBar(
             onClick = { onScopeChange(HomeSearchScope.GLOBAL) },
             label = { Text(stringResource(R.string.home_search_scope_all)) },
         )
-        Spacer(Modifier.width(Spacing.xs))
-        HomeSearchType.entries.forEach { option ->
+        Box(
+            Modifier
+                .height(20.dp)
+                .width(1.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant),
+        )
+        typeOptions.forEach { option ->
             FilterChip(
                 selected = type == option,
                 onClick = { onTypeChange(option) },
@@ -863,6 +899,7 @@ private fun SelectionActionButton(
  * 首页顶栏（F-30）：复用 AppTopBar，标题为当前文件夹名（根目录为“文件”），
  * 提供目录内搜索、持久化排序/视图切换、新建文件夹和导入入口。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeTopBar(
     currentDirectory: String,
@@ -871,6 +908,7 @@ private fun HomeTopBar(
     searching: Boolean,
     searchQuery: String,
     searchScope: HomeSearchScope,
+    scrollBehavior: TopAppBarScrollBehavior,
     enabled: Boolean,
     onBack: () -> Unit,
     onToggleSearch: (Boolean) -> Unit,
@@ -883,10 +921,15 @@ private fun HomeTopBar(
 ) {
     var importMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
     val rootLabel = stringResource(R.string.home_title)
     val title = homeTitle(currentDirectory, rootLabel)
+    LaunchedEffect(searching) {
+        if (searching) runCatching { focusRequester.requestFocus() }
+    }
     AppTopBar(
         title = title,
+        scrollBehavior = scrollBehavior,
         onBack = when {
             searching -> ({ onToggleSearch(false) })
             currentDirectory.isNotEmpty() -> onBack
@@ -912,7 +955,7 @@ private fun HomeTopBar(
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                 )
             }
         } else null,
@@ -981,14 +1024,16 @@ private fun HomeTopBar(
                         }
                     }
                 }
-                IconButton(onClick = onCreateDirectory, enabled = enabled) {
-                    Icon(Icons.Outlined.CreateNewFolder, contentDescription = stringResource(R.string.home_new_folder))
-                }
                 Box {
                     IconButton(onClick = { importMenuExpanded = true }, enabled = enabled) {
-                        Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.home_import_files))
+                        Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.home_add))
                     }
                     DropdownMenu(expanded = importMenuExpanded, onDismissRequest = { importMenuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.home_new_folder)) },
+                            onClick = { importMenuExpanded = false; onCreateDirectory() },
+                        )
+                        HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.home_import_local)) },
                             onClick = { importMenuExpanded = false; onLocalImport() },

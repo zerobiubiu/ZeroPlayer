@@ -5,6 +5,7 @@
     <string name="home_back_description">返回上级文件夹</string>
     <string name="home_new_folder">新建文件夹</string>
     <string name="home_import_files">导入文件</string>
+    <string name="home_add">添加</string>
     <string name="home_import_local">从本机导入</string>
     <string name="home_import_wifi">通过 Wi-Fi 导入</string>
     <string name="home_loading">正在读取文件夹…</string>
