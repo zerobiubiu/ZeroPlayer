@@ -125,6 +125,7 @@ class FileTreeRepositoryImpl @Inject constructor(
         durationMs = media?.durationMs ?: 0L,
         playbackPositionMs = media?.playbackPositionMs ?: 0L,
         isFavorite = media?.isFavorite ?: false,
+        lastPlayedAt = media?.lastPlayedAt,
     )
 
     override suspend fun list(path: String): List<FileTreeEntry> = inTree {
@@ -464,6 +465,7 @@ class FileTreeRepositoryImpl @Inject constructor(
             durationMs = media?.durationMs ?: 0L,
             playbackPositionMs = media?.playbackPositionMs ?: 0L,
             isFavorite = media?.isFavorite ?: false,
+            lastPlayedAt = media?.lastPlayedAt,
         )
     }
 

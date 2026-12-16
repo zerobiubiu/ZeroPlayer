@@ -395,6 +395,54 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun `按时长降序排序且文件夹置顶按名称`() {
+        val entries = listOf(
+            directory("B目录"),
+            directory("A目录"),
+            file("short.mp4", video = true, durationMs = 10_000),
+            file("doc.txt"),
+            file("long.mp4", video = true, durationMs = 300_000),
+            file("mid.mp4", video = true, durationMs = 60_000),
+        )
+        assertEquals(
+            listOf("A目录", "B目录", "long.mp4", "mid.mp4", "short.mp4", "doc.txt"),
+            entries.sortedWith(comparatorFor(HomeSortOption.DURATION_DESC)).map { it.name },
+        )
+    }
+
+    @Test
+    fun `按时长升序排序已知时长视频在前 未知时长与非视频随后按名称`() {
+        val entries = listOf(
+            directory("B目录"),
+            directory("A目录"),
+            file("long.mp4", video = true, durationMs = 300_000),
+            file("unknown.mp4", video = true, durationMs = 0),
+            file("short.mp4", video = true, durationMs = 10_000),
+            file("doc.txt"),
+        )
+        assertEquals(
+            listOf("A目录", "B目录", "short.mp4", "long.mp4", "doc.txt", "unknown.mp4"),
+            entries.sortedWith(comparatorFor(HomeSortOption.DURATION_ASC)).map { it.name },
+        )
+    }
+
+    @Test
+    fun `按最近播放降序排序 未播放项按名称排在后面`() {
+        val entries = listOf(
+            directory("B目录"),
+            directory("A目录"),
+            file("old.mp4", video = true, lastPlayedAt = 100L),
+            file("never.mp4", video = true, lastPlayedAt = null),
+            file("new.mp4", video = true, lastPlayedAt = 300L),
+            file("none.txt", lastPlayedAt = null),
+        )
+        assertEquals(
+            listOf("A目录", "B目录", "new.mp4", "old.mp4", "never.mp4", "none.txt"),
+            entries.sortedWith(comparatorFor(HomeSortOption.LAST_PLAYED_DESC)).map { it.name },
+        )
+    }
+
+    @Test
     fun `目录内搜索不区分大小写且切换目录自动清空`() = runTest(dispatcher) {
         val repository = FakeFileTreeRepository().apply {
             directories[""] = listOf(directory("动漫"), file("Episode01.mp4", video = true), file("movie.mp4", video = true))
@@ -501,10 +549,12 @@ private fun file(
     modifiedAt: Long = 0,
     durationMs: Long = 0,
     playbackPositionMs: Long = 0,
+    lastPlayedAt: Long? = null,
 ) = FileTreeEntry(
     name = path.substringAfterLast('/'), path = path, isDirectory = false, sizeBytes = sizeBytes, modifiedAt = modifiedAt,
     identity = PrivateFileIdentity(1, path.hashCode().toLong()),
     isVideo = video, mediaId = mediaId, durationMs = durationMs, playbackPositionMs = playbackPositionMs,
+    lastPlayedAt = lastPlayedAt,
 )
 
 private class FakeSettingsRepository : SettingsRepository {

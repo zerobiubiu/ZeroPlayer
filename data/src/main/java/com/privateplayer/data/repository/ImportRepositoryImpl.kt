@@ -34,6 +34,7 @@ import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -71,6 +72,94 @@ class ImportRepositoryImpl @Inject constructor(
         openForPlayback: Boolean,
         requestTaskId: String?,
     ): ImportEnqueueResult = enqueueSources(uris, null, "", mimeType, openForPlayback, true, requestTaskId)
+
+    override suspend fun enqueueDirectory(
+        treeUri: String,
+        targetDirectory: String,
+    ): ImportEnqueueResult = withContext(ioDispatcher) {
+        val uri = Uri.parse(treeUri)
+        safDocuments.takePersistableReadPermission(uri)
+        val files = try {
+            safDocuments.listTreeFiles(uri)
+        } catch (error: Exception) {
+            return@withContext ImportEnqueueResult(
+                emptyList(), emptyList(),
+                listOf(RejectedImport(treeUri, "所选文件夹为空或无法读取")),
+            )
+        }
+        if (files.isEmpty()) {
+            return@withContext ImportEnqueueResult(
+                emptyList(), emptyList(),
+                listOf(RejectedImport(treeUri, "所选文件夹为空或无法读取")),
+            )
+        }
+        try {
+            fileTree.requireDirectory(targetDirectory)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return@withContext ImportEnqueueResult(
+                emptyList(), emptyList(),
+                files.map { RejectedImport(it.displayName, error.message ?: "目标目录不可用") },
+            )
+        }
+
+        val accepted = mutableListOf<String>()
+        val duplicates = mutableListOf<String>()
+        val rejected = mutableListOf<RejectedImport>()
+        val ensuredDirectories = mutableSetOf<String>()
+        val groups = files.groupBy { safeImportDirectorySegments(it.relativeDirectory) }
+        for ((segments, groupFiles) in groups) {
+            val directory = try {
+                ensureImportDirectory(targetDirectory, segments, ensuredDirectories)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                groupFiles.forEach { file ->
+                    rejected += RejectedImport(file.displayName, error.message ?: "目标目录不可用")
+                }
+                continue
+            }
+            val result = enqueueSources(
+                uris = groupFiles.map { it.uri.toString() },
+                folderId = null,
+                targetDirectory = directory,
+                mimeHint = null,
+                forceVideo = false,
+                reusePendingSource = false,
+                requestTaskId = null,
+            )
+            accepted += result.acceptedTaskIds
+            duplicates += result.duplicates
+            rejected += result.rejected
+        }
+        ImportEnqueueResult(accepted, duplicates, rejected)
+    }
+
+    private suspend fun ensureImportDirectory(
+        targetDirectory: String,
+        segments: List<String>,
+        ensuredDirectories: MutableSet<String>,
+    ): String {
+        var parent = targetDirectory
+        for (segment in segments) {
+            val fullPath = if (parent.isEmpty()) segment else "$parent/$segment"
+            if (fullPath !in ensuredDirectories) {
+                val exists = try {
+                    fileTree.requireDirectory(fullPath)
+                    true
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: IllegalArgumentException) {
+                    false
+                }
+                if (!exists) fileTree.createDirectory(parent, segment)
+                ensuredDirectories += fullPath
+            }
+            parent = fullPath
+        }
+        return parent
+    }
 
     private suspend fun enqueueSources(
         uris: List<String>,
@@ -297,6 +386,14 @@ class ImportRepositoryImpl @Inject constructor(
         }
     }
 }
+
+/** 过滤每段相对目录名，防止路径穿越；非法字符由文件名策略净化。 */
+internal fun safeImportDirectorySegments(relativeDirectory: String): List<String> =
+    relativeDirectory.split('/', '\\').mapNotNull { raw ->
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == "." || trimmed == "..") return@mapNotNull null
+        sanitizeFileName(trimmed).takeIf { it != "." && it != ".." }
+    }
 
 /** 给重名编号预留空间，按 UTF-8 字节截断而不是把多字节字符从中间截开。 */
 internal fun boundedImportName(raw: String): String {

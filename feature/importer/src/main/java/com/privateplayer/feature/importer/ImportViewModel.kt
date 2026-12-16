@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.privateplayer.core.common.di.IoDispatcher
+import com.privateplayer.domain.model.ImportEnqueueResult
 import com.privateplayer.domain.model.ImportErrorKind
 import com.privateplayer.domain.model.ImportPreferences
 import com.privateplayer.domain.model.ImportTask
@@ -126,10 +127,18 @@ class ImportViewModel @Inject constructor(
 
     fun enqueue(uris: List<String>, directory: String = "") {
         if (uris.isEmpty()) return
+        enqueueWithResult { importRepository.enqueue(uris, targetDirectory = directory) }
+    }
+
+    fun enqueueDirectory(treeUri: String, targetDirectory: String = "") {
+        enqueueWithResult { importRepository.enqueueDirectory(treeUri, targetDirectory) }
+    }
+
+    private fun enqueueWithResult(request: suspend () -> ImportEnqueueResult) {
         viewModelScope.launch {
             local.update { it.copy(enqueuing = true) }
             try {
-                val result = importRepository.enqueue(uris, targetDirectory = directory)
+                val result = request()
                 val notices = buildList {
                     if (result.acceptedTaskIds.isNotEmpty()) {
                         add(context.getString(R.string.import_notice_enqueued, result.acceptedTaskIds.size))

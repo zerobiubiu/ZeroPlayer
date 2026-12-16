@@ -139,6 +139,7 @@ fun HomeScreen(
     onSelectionModeChange: (Boolean) -> Unit = {},
     bottomFabInset: Boolean = false,
     openVideoToDetail: Boolean = false,
+    onOpenFolderImport: (String) -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -358,6 +359,7 @@ fun HomeScreen(
                         onSelectViewMode = viewModel::setViewMode,
                         onCreateDirectory = { dialog = HomeDialog.CreateDirectory(state.currentDirectory) },
                         onLocalImport = { onOpenLocalImport(state.currentDirectory) },
+                        onFolderImport = { onOpenFolderImport(state.currentDirectory) },
                         onWifiImport = { onOpenWifiImport(state.currentDirectory) },
                     )
                 }
@@ -917,6 +919,7 @@ private fun HomeTopBar(
     onSelectViewMode: (HomeViewMode) -> Unit,
     onCreateDirectory: () -> Unit,
     onLocalImport: () -> Unit,
+    onFolderImport: () -> Unit,
     onWifiImport: () -> Unit,
 ) {
     var importMenuExpanded by remember { mutableStateOf(false) }
@@ -1037,6 +1040,10 @@ private fun HomeTopBar(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.home_import_local)) },
                             onClick = { importMenuExpanded = false; onLocalImport() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.home_import_folder)) },
+                            onClick = { importMenuExpanded = false; onFolderImport() },
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.home_import_wifi)) },

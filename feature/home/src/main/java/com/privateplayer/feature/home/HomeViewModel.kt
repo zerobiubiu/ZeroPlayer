@@ -112,6 +112,31 @@ internal fun comparatorFor(option: HomeSortOption): Comparator<FileTreeEntry> = 
             val rp = videoProgressPercent(right) ?: -1
             rp.compareTo(lp).takeIf { it != 0 } ?: nameAsc
         }
+        HomeSortOption.DURATION_DESC -> if (left.isDirectory) {
+            nameAsc
+        } else {
+            right.durationMs.compareTo(left.durationMs).takeIf { it != 0 } ?: nameAsc
+        }
+        HomeSortOption.DURATION_ASC -> if (left.isDirectory) {
+            nameAsc
+        } else {
+            val leftKnown = left.isVideo && left.durationMs > 0L
+            val rightKnown = right.isVideo && right.durationMs > 0L
+            when {
+                leftKnown && rightKnown ->
+                    left.durationMs.compareTo(right.durationMs).takeIf { it != 0 } ?: nameAsc
+                leftKnown -> -1
+                rightKnown -> 1
+                else -> nameAsc
+            }
+        }
+        HomeSortOption.LAST_PLAYED_DESC -> if (left.isDirectory) {
+            nameAsc
+        } else {
+            (right.lastPlayedAt ?: Long.MIN_VALUE)
+                .compareTo(left.lastPlayedAt ?: Long.MIN_VALUE)
+                .takeIf { it != 0 } ?: nameAsc
+        }
     }
 }
 

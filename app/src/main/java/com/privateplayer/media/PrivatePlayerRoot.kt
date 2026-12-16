@@ -146,6 +146,21 @@ fun PrivatePlayerRoot(
             imports.enqueue(uris.map { it.toString() }, localDirectory)
         }
     }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            onRequestNotificationPermission()
+            externalIntents.showImportTasks()
+            imports.enqueueDirectory(uri.toString(), localDirectory)
+        }
+    }
+    val launchFolderImport: (String) -> Unit = { directory ->
+        localDirectory = directory
+        try {
+            folderPicker.launch(null)
+        } catch (error: Exception) {
+            fileTransfers.reportError(pickerFailedFormat.format(error.message ?: noPickerText))
+        }
+    }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         fileTransfers.exportTo(if (result.resultCode == Activity.RESULT_OK) result.data?.data else null)
     }
@@ -405,6 +420,7 @@ fun PrivatePlayerRoot(
                                                 onRequestNotificationPermission()
                                                 wifiDirectory = directory
                                             },
+                                            onOpenFolderImport = launchFolderImport,
                                             onExportFile = exportFile,
                                             onShareFile = fileTransfers::share,
                                             onSelectionModeChange = { homeSelectionMode = it },
@@ -451,6 +467,7 @@ fun PrivatePlayerRoot(
                                             onRequestNotificationPermission()
                                             wifiDirectory = directory
                                         },
+                                        onOpenFolderImport = launchFolderImport,
                                         onExportFile = exportFile,
                                         onShareFile = fileTransfers::share,
                                         onSelectionModeChange = { homeSelectionMode = it },
