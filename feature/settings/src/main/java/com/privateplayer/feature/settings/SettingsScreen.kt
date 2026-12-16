@@ -575,16 +575,26 @@ private fun SecuritySettings(state: SettingsUiState, viewModel: SettingsViewMode
     SettingSection(title = stringResource(R.string.settings_privacy_screen_title)) {
         Column {
             SwitchRow(
-                title = stringResource(R.string.settings_privacy_secure_screen),
-                description = stringResource(R.string.settings_privacy_secure_screen_desc),
-                checked = privacy.secureScreen,
-                onCheckedChange = viewModel::setSecureScreen,
+                title = stringResource(R.string.settings_privacy_block_screenshots),
+                description = stringResource(R.string.settings_privacy_block_screenshots_desc),
+                checked = privacy.blockScreenshots,
+                onCheckedChange = viewModel::setBlockScreenshots,
             )
-            if (!privacy.secureScreen) {
+            SwitchRow(
+                title = stringResource(R.string.settings_privacy_hide_recents),
+                description = stringResource(
+                    if (privacy.blockScreenshots) R.string.settings_privacy_hide_recents_with_secure
+                    else R.string.settings_privacy_hide_recents_desc,
+                ),
+                checked = privacy.blockScreenshots || privacy.hideRecentsPreview,
+                onCheckedChange = viewModel::setHideRecentsPreview,
+                enabled = !privacy.blockScreenshots,
+            )
+            if (!privacy.blockScreenshots && !privacy.hideRecentsPreview) {
                 InlineMessage(
                     text = stringResource(R.string.settings_privacy_secure_prompt),
                     actionLabel = stringResource(R.string.settings_privacy_secure_enable),
-                    onAction = { viewModel.setSecureScreen(true) },
+                    onAction = { viewModel.setHideRecentsPreview(true) },
                     modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
                 )
             }
@@ -819,7 +829,8 @@ private fun sectionDetail(section: SettingsSection, state: SettingsUiState): Str
     SettingsSection.PRIVACY -> {
         val privacy = state.settings.privacy
         val enabled = buildList {
-            if (privacy.secureScreen) add(stringResource(R.string.settings_privacy_secure_screen))
+            if (privacy.blockScreenshots) add(stringResource(R.string.settings_privacy_block_screenshots))
+            if (privacy.hideRecentsPreview) add(stringResource(R.string.settings_privacy_hide_recents))
             if (privacy.appLockEnabled) add(stringResource(R.string.settings_privacy_app_lock))
             if (privacy.hideNotificationTitle) add(stringResource(R.string.settings_privacy_hide_title))
         }

@@ -154,7 +154,9 @@ interface SettingsRepository {
 
     suspend fun setLeavePlayerAction(action: com.privateplayer.domain.model.LeavePlayerAction) {}
 
-    suspend fun setSecureScreen(enabled: Boolean) {}
+    suspend fun setBlockScreenshots(enabled: Boolean) {}
+
+    suspend fun setHideRecentsPreview(enabled: Boolean) {}
 
     suspend fun setAppLockEnabled(enabled: Boolean) {}
 

@@ -172,12 +172,11 @@ class PlayerMediaSessionService : MediaSessionService() {
                                 }
                             }
                         } catch (error: RuntimeException) {
-                            coordinator.reportError(
-                                getString(
-                                    R.string.app_service_wakelock_failed,
-                                    error.message ?: getString(R.string.app_service_power_lock_unavailable),
-                                ),
-                            )
+                            val detail = wakeLockFailureDetail(
+                                error,
+                                getString(R.string.app_service_power_lock_unavailable),
+                            ) ?: throw error
+                            coordinator.reportError(getString(R.string.app_service_wakelock_failed, detail))
                         }
                     }
             }
@@ -439,6 +438,10 @@ class PlayerMediaSessionService : MediaSessionService() {
         super.onDestroy()
     }
 }
+
+/** 暂停、播完或收集器被新状态替换时，协程取消不是唤醒锁失败。 */
+internal fun wakeLockFailureDetail(error: Throwable, unavailable: String): String? =
+    if (error is java.util.concurrent.CancellationException) null else error.message ?: unavailable
 
 internal fun requiresPlaybackWakeLock(snapshot: PlaybackSnapshot): Boolean =
     snapshot.status == PlaybackStatus.PLAYING ||

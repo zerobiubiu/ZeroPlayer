@@ -148,7 +148,9 @@ class SettingsViewModel @Inject constructor(
     fun setPlayMode(mode: PlayMode) =
         launchSetting { settingsRepository.setPlayMode(mode) }
 
-    fun setSecureScreen(enabled: Boolean) = launchSetting { settingsRepository.setSecureScreen(enabled) }
+    fun setBlockScreenshots(enabled: Boolean) = launchSetting { settingsRepository.setBlockScreenshots(enabled) }
+
+    fun setHideRecentsPreview(enabled: Boolean) = launchSetting { settingsRepository.setHideRecentsPreview(enabled) }
 
     fun setAppLockEnabled(enabled: Boolean) {
         if (enabled) {

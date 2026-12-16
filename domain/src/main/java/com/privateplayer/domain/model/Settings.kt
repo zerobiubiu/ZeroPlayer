@@ -209,7 +209,10 @@ data class DisplayPreferences(
 
 /** 隐私与安全偏好。 */
 data class PrivacyPreferences(
-    val secureScreen: Boolean = false,
+    /** 禁止系统截屏、录屏和投屏。开启后系统也会隐藏最近任务预览。 */
+    val blockScreenshots: Boolean = false,
+    /** 只隐藏最近任务里的画面。未禁止截屏时，应用内仍可截屏。 */
+    val hideRecentsPreview: Boolean = false,
     val appLockEnabled: Boolean = false,
     val appLockTimeout: AppLockTimeout = AppLockTimeout.AFTER_1M,
     val hideNotificationTitle: Boolean = false,

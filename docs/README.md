@@ -4,7 +4,7 @@
 
 ## 一、文档索引
 
-版本变更：[CHANGELOG.md](CHANGELOG.md)。当前版本：**1.7.0**（`versionCode = 10700`）。
+版本变更：[CHANGELOG.md](CHANGELOG.md)。当前版本：**1.7.1**（`versionCode = 10701`）。
 
 ### architecture/（现状文档，随系统演进更新）
 
@@ -83,6 +83,7 @@
 | [0049](changes/0049-p0-ui-safety-fixes.md) | 第 1 批 P0 UI 止血与数据安全修复：立即删除确认、Web 回收站与口令限流、存储口径、播放器浮层/居中/PiP/锁屏、浅色对比度与首页去重 |
 | [0050](changes/0050-ui-polish-and-webui-refinement.md) | 第 2 批设计系统收敛与全页 / Web UI 质感打磨：滚动顶栏、双栏选中态、详情卡片、回收站剩余天数与批量操作、播放器微交互与队列、Wi-Fi 与 Web UI 对比度与交互 |
 | [0051](changes/0051-pro-playback-and-efficiency.md) | 第 3 批 libmpv 专业播放能力与管理效率补强（1.7.0）：硬/软解切换与 Stats、捏合缩放/旋转/色彩、音频延迟与增益、章节、A-B 循环、双字幕、逐帧/截图、SAF 文件夹导入与 O(1) 续传校验 |
+| [0052](changes/0052-screenshot-and-wakelock-banner.md) | 1.7.1 截屏与隐藏最近任务预览分开；暂停或播完时不再把唤醒锁协程取消误报成无法保持后台播放 |
 
 ### troubleshooting/（长期可复现的问题）
 

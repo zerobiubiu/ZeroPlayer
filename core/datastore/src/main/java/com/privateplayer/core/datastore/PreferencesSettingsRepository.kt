@@ -106,18 +106,29 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
                     duplicateDetection = prefs[Keys.IMPORT_DUPLICATE_DETECTION] ?: true,
                     wifiRequirePin = prefs[Keys.IMPORT_WIFI_REQUIRE_PIN] ?: false,
                 ),
-                privacy = PrivacyPreferences(
-                    secureScreen = prefs[Keys.PRIVACY_SECURE_SCREEN] ?: privacyDefaults.secureScreen,
-                    appLockEnabled = prefs[Keys.PRIVACY_APP_LOCK] ?: privacyDefaults.appLockEnabled,
-                    appLockTimeout = prefs[Keys.PRIVACY_APP_LOCK_TIMEOUT].toEnum(privacyDefaults.appLockTimeout),
-                    hideNotificationTitle = prefs[Keys.PRIVACY_HIDE_NOTIFICATION_TITLE] ?: privacyDefaults.hideNotificationTitle,
-                ),
+                privacy = prefs.privacyPreferences(),
                 storage = StoragePreferences(
                     trashRetention = prefs[Keys.STORAGE_TRASH_RETENTION].toEnum(storageDefaults.trashRetention),
                 ),
             )
         }
         .distinctUntilChanged()
+
+    private fun Preferences.privacyPreferences(): PrivacyPreferences {
+        val legacySecure = typedValue(Keys.PRIVACY_SECURE_SCREEN)
+        return PrivacyPreferences(
+            blockScreenshots = typedValue(Keys.PRIVACY_BLOCK_SCREENSHOTS)
+                ?: legacySecure
+                ?: privacyDefaults.blockScreenshots,
+            hideRecentsPreview = typedValue(Keys.PRIVACY_HIDE_RECENTS)
+                ?: legacySecure
+                ?: privacyDefaults.hideRecentsPreview,
+            appLockEnabled = typedValue(Keys.PRIVACY_APP_LOCK) ?: privacyDefaults.appLockEnabled,
+            appLockTimeout = typedValue(Keys.PRIVACY_APP_LOCK_TIMEOUT).toEnum(privacyDefaults.appLockTimeout),
+            hideNotificationTitle = typedValue(Keys.PRIVACY_HIDE_NOTIFICATION_TITLE)
+                ?: privacyDefaults.hideNotificationTitle,
+        )
+    }
 
     private fun Preferences.subtitlePreferences() = SubtitlePreferences(
         fontSizeScale = typedValue(Keys.SUBTITLE_FONT_SCALE)?.boundedFontScale() ?: subtitleDefaults.fontSizeScale,
@@ -279,8 +290,12 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         store.edit { it[Keys.LEAVE_ACTION] = action.name }
     }
 
-    override suspend fun setSecureScreen(enabled: Boolean) {
-        store.edit { it[Keys.PRIVACY_SECURE_SCREEN] = enabled }
+    override suspend fun setBlockScreenshots(enabled: Boolean) {
+        store.edit { it[Keys.PRIVACY_BLOCK_SCREENSHOTS] = enabled }
+    }
+
+    override suspend fun setHideRecentsPreview(enabled: Boolean) {
+        store.edit { it[Keys.PRIVACY_HIDE_RECENTS] = enabled }
     }
 
     override suspend fun setAppLockEnabled(enabled: Boolean) {
@@ -369,6 +384,8 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         val IMPORT_WIFI_REQUIRE_PIN = booleanPreferencesKey("import_wifi_require_pin")
 
         val PRIVACY_SECURE_SCREEN = booleanPreferencesKey("privacy_secure_screen")
+        val PRIVACY_BLOCK_SCREENSHOTS = booleanPreferencesKey("privacy_block_screenshots")
+        val PRIVACY_HIDE_RECENTS = booleanPreferencesKey("privacy_hide_recents_preview")
         val PRIVACY_APP_LOCK = booleanPreferencesKey("privacy_app_lock")
         val PRIVACY_APP_LOCK_TIMEOUT = stringPreferencesKey("privacy_app_lock_timeout")
         val PRIVACY_HIDE_NOTIFICATION_TITLE = booleanPreferencesKey("privacy_hide_notification_title")

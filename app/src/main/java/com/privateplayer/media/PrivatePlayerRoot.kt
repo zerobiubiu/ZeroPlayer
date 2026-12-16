@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -81,7 +82,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
+import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -192,15 +195,55 @@ fun PrivatePlayerRoot(
     }
     PrivatePlayerTheme(darkTheme = darkTheme) {
         val activity = context.findActivity()
+        val lifecycleOwner = LocalLifecycleOwner.current
         val loadedPrivacy = privacy
-        val secureScreen = loadedPrivacy?.secureScreen == true
-        DisposableEffect(activity, secureScreen) {
+        val privacyPolicy = screenPrivacyWindow(
+            blockScreenshots = loadedPrivacy?.blockScreenshots == true,
+            hideRecentsPreview = loadedPrivacy?.hideRecentsPreview == true,
+            recentsScreenshotApi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+        )
+        DisposableEffect(activity, lifecycleOwner, privacyPolicy) {
             val window = activity?.window
-            if (window != null) {
-                if (secureScreen) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            val componentActivity = activity as? ComponentActivity
+            fun inPip(): Boolean = activity?.isInPictureInPictureMode == true
+            fun apply(resumed: Boolean, inPictureInPicture: Boolean) {
+                if (window == null) return
+                if (secureFlagFor(privacyPolicy, resumed, inPictureInPicture)) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    activity.setRecentsScreenshotEnabled(privacyPolicy.recentsScreenshotEnabled)
+                }
             }
-            onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> apply(resumed = true, inPictureInPicture = inPip())
+                    Lifecycle.Event.ON_PAUSE -> apply(resumed = false, inPictureInPicture = inPip())
+                    else -> Unit
+                }
+            }
+            val pipListener = Consumer<PictureInPictureModeChangedInfo> { info ->
+                apply(
+                    resumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+                    inPictureInPicture = info.isInPictureInPictureMode,
+                )
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            componentActivity?.addOnPictureInPictureModeChangedListener(pipListener)
+            apply(
+                resumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+                inPictureInPicture = inPip(),
+            )
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                componentActivity?.removeOnPictureInPictureModeChangedListener(pipListener)
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    activity.setRecentsScreenshotEnabled(true)
+                }
+            }
         }
         if (loadedPrivacy == null) {
             // 设置尚未加载时先给黑曜石底，避免应用锁开启时闪露内容。
@@ -214,7 +257,6 @@ fun PrivatePlayerRoot(
             if (savedLock.value == null) savedLock.value = loadedPrivacy.appLockEnabled
             if (!loadedPrivacy.appLockEnabled) savedLock.value = false
         }
-        val lifecycleOwner = LocalLifecycleOwner.current
         var leftAt by remember { mutableStateOf<Long?>(null) }
         DisposableEffect(
             lifecycleOwner,

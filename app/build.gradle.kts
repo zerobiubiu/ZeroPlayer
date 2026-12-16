@@ -42,8 +42,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // 默认版本也按 major*10000 + minor*100 + patch 编码，标签构建可以覆盖。
-        versionCode = releaseVersionCode ?: 10700
-        versionName = releaseVersionName ?: "1.7.0"
+        versionCode = releaseVersionCode ?: 10701
+        versionName = releaseVersionName ?: "1.7.1"
         ndk {
             abiFilters += "arm64-v8a"
         }

@@ -3,6 +3,8 @@ package com.privateplayer.core.datastore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferencesSerializer
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
 import com.privateplayer.domain.model.AppLockTimeout
 import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.HomeSortOption
@@ -52,7 +54,8 @@ class PreferencesSettingsRepositoryTest {
             assertEquals(HomeViewMode.COMPACT, initial.display.homeViewMode)
             assertEquals(PlayerOrientationMode.AUTO, initial.playback.orientationMode)
             assertEquals(LeavePlayerAction.BACKGROUND_AUDIO, initial.playback.leaveAction)
-            assertFalse(initial.privacy.secureScreen)
+            assertFalse(initial.privacy.blockScreenshots)
+            assertFalse(initial.privacy.hideRecentsPreview)
             assertFalse(initial.privacy.appLockEnabled)
             assertEquals(AppLockTimeout.AFTER_1M, initial.privacy.appLockTimeout)
             assertEquals(TrashRetention.FOURTEEN_DAYS, initial.storage.trashRetention)
@@ -73,7 +76,8 @@ class PreferencesSettingsRepositoryTest {
             repository.setPlayMode(PlayMode.REPEAT_ONE)
             repository.setHardwareDecoderMode(HardwareDecoderMode.SOFTWARE)
             repository.setWifiRequirePin(true)
-            repository.setSecureScreen(true)
+            repository.setBlockScreenshots(true)
+            repository.setHideRecentsPreview(true)
             repository.setAppLockEnabled(true)
             repository.setAppLockTimeout(AppLockTimeout.AFTER_5M)
             repository.setHideNotificationTitle(true)
@@ -87,7 +91,8 @@ class PreferencesSettingsRepositoryTest {
             assertEquals(PlayMode.REPEAT_ONE, updated.playback.playMode)
             assertEquals(HardwareDecoderMode.SOFTWARE, updated.playback.hardwareDecoderMode)
             assertTrue(updated.import.wifiRequirePin)
-            assertTrue(updated.privacy.secureScreen)
+            assertTrue(updated.privacy.blockScreenshots)
+            assertTrue(updated.privacy.hideRecentsPreview)
             assertTrue(updated.privacy.appLockEnabled)
             assertEquals(AppLockTimeout.AFTER_5M, updated.privacy.appLockTimeout)
             assertTrue(updated.privacy.hideNotificationTitle)
@@ -141,6 +146,31 @@ class PreferencesSettingsRepositoryTest {
             assertEquals(defaults.outlineWidth, sub.outlineWidth)
             assertEquals(defaults.shadowEnabled, sub.shadowEnabled)
             assertEquals(250, sub.delayStepMs)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `旧的合并防窥开关拆成两项且可单独关闭截屏限制`() = runTest {
+        val dir = Files.createTempDirectory("datastore-privacy-test-").toFile()
+        try {
+            val store = DataStoreFactory.create(
+                storage = OkioStorage(FileSystem.SYSTEM, PreferencesSerializer) {
+                    File(dir, "privacy.preferences_pb").toOkioPath()
+                },
+                scope = backgroundScope,
+            )
+            store.edit { it[booleanPreferencesKey("privacy_secure_screen")] = true }
+            val repository = PreferencesSettingsRepository(store)
+            val migrated = repository.observeSettings().first()
+            assertTrue(migrated.privacy.blockScreenshots)
+            assertTrue(migrated.privacy.hideRecentsPreview)
+
+            repository.setBlockScreenshots(false)
+            val screenshotsAllowed = repository.observeSettings().first()
+            assertFalse(screenshotsAllowed.privacy.blockScreenshots)
+            assertTrue(screenshotsAllowed.privacy.hideRecentsPreview)
         } finally {
             dir.deleteRecursively()
         }

@@ -80,10 +80,13 @@
     <!-- 隐私与安全 -->
     <string name="settings_privacy_off">未开启</string>
     <string name="settings_privacy_screen_title">防窥</string>
-    <string name="settings_privacy_secure_screen">禁止截屏与隐藏后台预览</string>
-    <string name="settings_privacy_secure_screen_desc">系统截屏、录屏及最近任务缩略图将无法显示画面。</string>
-    <string name="settings_privacy_secure_prompt">开启后，切到最近任务时不会预览视频画面与私密文件名。</string>
-    <string name="settings_privacy_secure_enable">开启防窥</string>
+    <string name="settings_privacy_block_screenshots">禁止截屏</string>
+    <string name="settings_privacy_block_screenshots_desc">系统截屏、录屏和投屏不显示本应用画面。</string>
+    <string name="settings_privacy_hide_recents">隐藏后台预览</string>
+    <string name="settings_privacy_hide_recents_desc">切到最近任务时不显示当时的画面。应用内仍可截屏。</string>
+    <string name="settings_privacy_hide_recents_with_secure">禁止截屏时，系统会同时隐藏最近任务预览。</string>
+    <string name="settings_privacy_secure_prompt">可以只隐藏最近任务里的画面，不影响截屏。</string>
+    <string name="settings_privacy_secure_enable">隐藏预览</string>
     <string name="settings_privacy_lock_title">应用锁</string>
     <string name="settings_privacy_app_lock">生物识别或设备锁</string>
     <string name="settings_privacy_app_lock_desc">冷启动或回到前台时验证系统生物识别/锁屏密码；后台音频与锁屏媒体控制不受影响。</string>
