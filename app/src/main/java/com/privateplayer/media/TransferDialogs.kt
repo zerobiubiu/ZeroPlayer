@@ -2,21 +2,29 @@ package com.privateplayer.media
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -25,10 +33,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.privateplayer.core.common.format.formatBytes
 import com.privateplayer.core.design.components.ConfirmDialog
+import com.privateplayer.core.design.components.InlineMessage
+import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.domain.model.ImportErrorKind
 import com.privateplayer.domain.model.ImportTask
 import com.privateplayer.domain.model.ImportTaskState
 import com.privateplayer.feature.importer.ImportUiState
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ImportTasksDialog(
     state: ImportUiState,
@@ -38,45 +50,116 @@ internal fun ImportTasksDialog(
     onRetry: (String) -> Unit,
     onRemove: (String) -> Unit,
     onDiscardLocal: (String) -> Unit,
+    onRetryAllFailed: () -> Unit = {},
+    trashBytes: Long = 0L,
+    onEmptyTrash: (() -> Unit)? = null,
 ) {
-    val tasks = state.activeTasks + state.finishedTasks
-    AlertDialog(
+    var onlyFailed by rememberSaveable { mutableStateOf(false) }
+    val allTasks = state.activeTasks + state.finishedTasks
+    val tasks = if (onlyFailed) allTasks.filter { it.state == ImportTaskState.FAILED } else allTasks
+    val retryableCount = state.finishedTasks.count { it.failureKind?.canRetry == true }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.app_import_tasks_title)) },
-        text = {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val allNotices = notices + state.notices
-                items(
-                    count = allNotices.size,
-                    key = { index -> "notice-$index-${allNotices[index].hashCode()}" },
-                    contentType = { "notice" },
-                ) { index ->
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .align(Alignment.CenterHorizontally),
+            contentPadding = PaddingValues(bottom = Spacing.xl),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
+            item(key = "header") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenHorizontal),
+                ) {
                     Text(
-                        allNotices[index],
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        stringResource(R.string.app_import_tasks_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-                if (state.enqueuing) {
-                    item(key = "creating", contentType = "status") {
-                        Text(stringResource(R.string.app_import_creating))
-                    }
-                }
-                if (tasks.isEmpty() && !state.enqueuing && allNotices.isEmpty()) {
-                    item(key = "empty", contentType = "status") {
-                        Text(stringResource(R.string.app_import_empty))
-                    }
-                }
-                items(tasks, key = ImportTask::id, contentType = { "task" }) { task ->
-                    ImportTaskRow(task, onCancel, onRetry, onRemove, onDiscardLocal)
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.app_import_close)) }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.app_import_close)) } },
-    )
+            item(key = "filters") {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenHorizontal),
+                ) {
+                    FilterChip(
+                        selected = !onlyFailed,
+                        onClick = { onlyFailed = false },
+                        label = { Text(stringResource(R.string.app_import_filter_all)) },
+                    )
+                    FilterChip(
+                        selected = onlyFailed,
+                        onClick = { onlyFailed = true },
+                        label = { Text(stringResource(R.string.app_import_filter_failed)) },
+                    )
+                    if (retryableCount > 0) {
+                        TextButton(onClick = onRetryAllFailed, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.app_import_retry_all_failed))
+                        }
+                    }
+                }
+            }
+            val allNotices = notices + state.notices
+            if (trashBytes > 0L && (state.spaceShortage || allTasks.any { it.failureKind == ImportErrorKind.Space })) {
+                item(key = "trash-space") {
+                    InlineMessage(
+                        text = stringResource(R.string.app_import_space_trash_hint),
+                        actionLabel = onEmptyTrash?.let { stringResource(R.string.app_import_clear_trash, formatBytes(trashBytes)) },
+                        onAction = onEmptyTrash,
+                        modifier = Modifier.padding(horizontal = Spacing.screenHorizontal),
+                    )
+                }
+            }
+            items(
+                count = allNotices.size,
+                key = { index -> "notice-$index-${allNotices[index].hashCode()}" },
+                contentType = { "notice" },
+            ) { index ->
+                Text(
+                    allNotices[index],
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .padding(horizontal = Spacing.screenHorizontal)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (state.enqueuing) {
+                item(key = "creating", contentType = "status") {
+                    Text(
+                        stringResource(R.string.app_import_creating),
+                        modifier = Modifier.padding(horizontal = Spacing.screenHorizontal),
+                    )
+                }
+            }
+            if (tasks.isEmpty() && !state.enqueuing && allNotices.isEmpty()) {
+                item(key = "empty", contentType = "status") {
+                    Text(
+                        stringResource(R.string.app_import_empty),
+                        modifier = Modifier.padding(horizontal = Spacing.screenHorizontal),
+                    )
+                }
+            }
+            items(tasks, key = ImportTask::id, contentType = { "task" }) { task ->
+                ImportTaskRow(
+                    task = task,
+                    onCancel = onCancel,
+                    onRetry = onRetry,
+                    onRemove = onRemove,
+                    onDiscardLocal = onDiscardLocal,
+                    modifier = Modifier.padding(horizontal = Spacing.screenHorizontal),
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -86,8 +169,9 @@ private fun ImportTaskRow(
     onRetry: (String) -> Unit,
     onRemove: (String) -> Unit,
     onDiscardLocal: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(task.displayName, style = MaterialTheme.typography.titleSmall)
         val failure = task.failureKind
         val raw = task.errorMessage?.takeIf { it.isNotBlank() }

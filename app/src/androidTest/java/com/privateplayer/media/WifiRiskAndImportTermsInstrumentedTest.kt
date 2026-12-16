@@ -188,6 +188,9 @@ class WifiRiskAndImportTermsInstrumentedTest {
                 override suspend fun clearThumbnailCache(): OperationOutcome = OperationOutcome.Success
                 override suspend fun clearTemporaryFiles(): OperationOutcome = OperationOutcome.Success
             },
+            TestMediaRepository(),
+            TestTrashRepository(),
+            InstrumentationRegistry.getInstrumentation().targetContext.applicationContext,
             object : PlaybackEngineProvider {
                 override val backendLabel = "libmpv"
                 override val backendDetail = ""

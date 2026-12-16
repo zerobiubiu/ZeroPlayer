@@ -174,7 +174,11 @@ internal fun PlayerSpeedButton(speed: Float, state: PlayerSpeedControlState, mod
         ) {
             BasicText(
                 text = label,
-                style = type.copy(color = PlayerTokens.Text, fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
+                style = type.copy(
+                    color = if (rounded > 1.01f) PlayerTokens.Warning else PlayerTokens.Text,
+                    fontFeatureSettings = "tnum",
+                    textAlign = TextAlign.Center,
+                ),
                 maxLines = 1, softWrap = false, autoSize = fit,
             )
         }

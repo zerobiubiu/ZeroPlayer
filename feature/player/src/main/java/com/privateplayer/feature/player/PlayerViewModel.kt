@@ -108,6 +108,7 @@ class PlayerViewModel @Inject constructor(
     fun toggleControls() = coordinator.toggleControls()
     fun setControlsVisible(visible: Boolean) = coordinator.setControlsVisible(visible)
     fun toggleLock() = coordinator.toggleLock()
+    fun markPlaybackGuideSeen() = coordinator.markPlaybackGuideSeen()
     fun setPlayMode(mode: PlayMode) = coordinator.setPlayMode(mode)
     fun playNext() = coordinator.playNext()
     fun playPrevious() = coordinator.playPrevious()

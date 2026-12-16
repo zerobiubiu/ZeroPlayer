@@ -2,6 +2,7 @@ package com.privateplayer.feature.detail
 
 import android.content.ContextWrapper
 import androidx.lifecycle.SavedStateHandle
+import com.privateplayer.domain.model.AppSettings
 import com.privateplayer.domain.model.LibraryQuery
 import com.privateplayer.domain.model.LibraryStats
 import com.privateplayer.domain.model.Media
@@ -9,11 +10,15 @@ import com.privateplayer.domain.model.MediaFileInfo
 import com.privateplayer.domain.model.OperationOutcome
 import com.privateplayer.domain.model.PrivateFileIdentity
 import com.privateplayer.domain.model.SubtitleFile
+import com.privateplayer.domain.model.TrashEntry
+import com.privateplayer.domain.model.TrashMoveResult
 import com.privateplayer.domain.repository.FileTreeEntry
 import com.privateplayer.domain.repository.FileTreeRepository
 import com.privateplayer.domain.repository.MediaFileLocator
 import com.privateplayer.domain.repository.MediaRepository
+import com.privateplayer.domain.repository.SettingsRepository
 import com.privateplayer.domain.repository.SubtitleStore
+import com.privateplayer.domain.repository.TrashRepository
 import com.privateplayer.domain.usecase.PlaybackStopper
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +36,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -74,6 +81,8 @@ class MediaDetailViewModelTest {
             playbackStopper = object : PlaybackStopper {
                 override suspend fun stopIfAffected(path: String) = Unit
             },
+            trashRepository = DetailFakeTrashRepository(),
+            settingsRepository = DetailFakeSettingsRepository(),
             context = ContextWrapper(null),
             ioDispatcher = dispatcher,
         )
@@ -113,6 +122,8 @@ class MediaDetailViewModelTest {
             playbackStopper = object : PlaybackStopper {
                 override suspend fun stopIfAffected(path: String) { stopped += path }
             },
+            trashRepository = DetailFakeTrashRepository(),
+            settingsRepository = DetailFakeSettingsRepository(),
             context = ContextWrapper(null),
             ioDispatcher = dispatcher,
         )
@@ -132,6 +143,61 @@ class MediaDetailViewModelTest {
         viewModel.reportPickerUnavailable()
         runCurrent()
         assertEquals(R.string.detail_picker_unavailable, viewModel.uiState.value.messageRes)
+    }
+
+    @Test
+    fun `收藏切换生效且删除移入回收站后可撤销并延迟关闭`() = runTest(dispatcher) {
+        val media = sampleMedia(id = 11L, relativePath = "media/movie.mp4")
+        val entry = FileTreeEntry(
+            name = "movie.mp4",
+            path = "movie.mp4",
+            isDirectory = false,
+            sizeBytes = 1024,
+            modifiedAt = 10L,
+            identity = PrivateFileIdentity(1, 11),
+            isVideo = true,
+            mediaId = 11L,
+        )
+        val trash = DetailFakeTrashRepository()
+        val viewModel = MediaDetailViewModel(
+            savedStateHandle = SavedStateHandle(mapOf(DetailRouteArgs.ARG_MEDIA_ID to "11")),
+            mediaRepository = DetailFakeMediaRepository(media),
+            fileTreeRepository = DetailFakeFileTreeRepository(found = mapOf("movie.mp4" to entry)),
+            subtitleStore = DetailFakeSubtitleStore(),
+            fileLocator = DetailFakeFileLocator(),
+            playbackStopper = object : PlaybackStopper {
+                override suspend fun stopIfAffected(path: String) = Unit
+            },
+            trashRepository = trash,
+            settingsRepository = DetailFakeSettingsRepository(),
+            context = ContextWrapper(null),
+            ioDispatcher = dispatcher,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        runCurrent()
+
+        viewModel.toggleFavorite()
+        runCurrent()
+        assertEquals(true, viewModel.uiState.value.media?.isFavorite)
+
+        viewModel.delete(entry)
+        runCurrent()
+        assertEquals(R.string.detail_trashed, viewModel.uiState.value.messageRes)
+        assertEquals(1, trash.entries.value.size)
+        assertFalse(viewModel.uiState.value.closeRequested)
+        val undoId = requireNotNull(viewModel.uiState.value.undoTrashId)
+
+        // 撤销成功：留在详情页并显示已还原。
+        viewModel.restoreTrash(undoId)
+        runCurrent()
+        assertEquals(R.string.detail_restored, viewModel.uiState.value.messageRes)
+        assertNull(viewModel.uiState.value.undoTrashId)
+        assertFalse(viewModel.uiState.value.closeRequested)
+
+        // 撤销条关闭或超时后才请求退出详情页。
+        viewModel.finishAfterTrash()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.closeRequested)
     }
 }
 
@@ -166,14 +232,16 @@ private fun sampleMedia(id: Long, relativePath: String) = Media(
 private class DetailFakeMediaRepository(media: Media?) : MediaRepository {
     private val flow = MutableStateFlow(media)
     override fun observeRecentlyAdded(limit: Int): Flow<List<Media>> = flowOf(emptyList())
-    override fun observeContinueWatching(limit: Int): Flow<List<Media>> = flowOf(emptyList())
     override fun observeFavorites(limit: Int): Flow<List<Media>> = flowOf(emptyList())
     override fun observeRecentlyPlayed(limit: Int): Flow<List<Media>> = flowOf(emptyList())
     override fun observeLibrary(query: LibraryQuery): Flow<List<Media>> = flowOf(emptyList())
     override fun observeById(id: Long): Flow<Media?> = flow
     override fun observeStats(): Flow<LibraryStats> = flowOf(LibraryStats(0, 0L))
     override suspend fun findById(id: Long): Media? = flow.value
-    override suspend fun setFavorite(id: Long, favorite: Boolean): OperationOutcome = OperationOutcome.Success
+    override suspend fun setFavorite(id: Long, favorite: Boolean): OperationOutcome {
+        flow.value = flow.value?.copy(isFavorite = favorite)
+        return OperationOutcome.Success
+    }
     override suspend fun setFavorite(ids: List<Long>, favorite: Boolean): OperationOutcome = OperationOutcome.Success
     override suspend fun rename(id: Long, newDisplayName: String): OperationOutcome = OperationOutcome.Success
     override suspend fun moveToFolder(ids: List<Long>, folderId: Long?): OperationOutcome = OperationOutcome.Success
@@ -224,4 +292,53 @@ private class DetailFakeFileLocator : MediaFileLocator {
     override fun mediaFile(relativePath: String): MediaFileInfo = MediaFileInfo("/private/$relativePath", true, 1024L)
     override fun thumbnailFile(thumbnailPath: String?): File? = null
     override fun subtitlesFor(mediaId: Long): List<SubtitleFile> = emptyList()
+}
+
+private class DetailFakeSettingsRepository : SettingsRepository {
+    override fun observeSettings(): Flow<AppSettings> = flowOf(AppSettings())
+    override suspend fun setThemeMode(mode: com.privateplayer.domain.model.ThemeMode) = Unit
+    override suspend fun setAutoPlayNext(enabled: Boolean) = Unit
+    override suspend fun setPlaybackProgressMode(mode: com.privateplayer.domain.model.PlaybackProgressMode) = Unit
+    override suspend fun setDefaultSpeed(speed: Float) = Unit
+    override suspend fun setDefaultAspect(aspect: com.privateplayer.domain.model.VideoAspect) = Unit
+    override suspend fun setSeekStepSeconds(seconds: Int) = Unit
+    override suspend fun setLongPressSpeed(speed: Float) = Unit
+    override suspend fun setSubtitleFontScale(scale: Float) = Unit
+    override suspend fun setSubtitleFont(font: com.privateplayer.domain.model.SubtitleFont) = Unit
+    override suspend fun setSubtitleFontStyle(style: com.privateplayer.domain.model.SubtitleFontStyle) = Unit
+    override suspend fun setSubtitleVerticalOffset(percent: Int) = Unit
+    override suspend fun setSubtitleOverrideAss(enabled: Boolean) = Unit
+    override suspend fun setSubtitleBackground(background: com.privateplayer.domain.model.SubtitleBackground) = Unit
+    override suspend fun setSubtitleTextColor(color: com.privateplayer.domain.model.SubtitleTextColor) = Unit
+    override suspend fun setSubtitleDelayStep(stepMs: Int) = Unit
+    override suspend fun setBrightnessGesture(enabled: Boolean) = Unit
+    override suspend fun setVolumeGesture(enabled: Boolean) = Unit
+    override suspend fun setSeekGesture(enabled: Boolean) = Unit
+    override suspend fun setLongPressSpeedGesture(enabled: Boolean) = Unit
+    override suspend fun setHapticsEnabled(enabled: Boolean) = Unit
+    override suspend fun setGenerateThumbnails(enabled: Boolean) = Unit
+    override suspend fun setDuplicateDetection(enabled: Boolean) = Unit
+}
+
+private class DetailFakeTrashRepository : TrashRepository {
+    val entries = MutableStateFlow<List<TrashEntry>>(emptyList())
+    override fun observeEntries(): Flow<List<TrashEntry>> = entries
+    override suspend fun moveToTrash(entries: List<FileTreeEntry>): TrashMoveResult {
+        val moved = entries.map {
+            TrashEntry(
+                id = "trash-${it.path}",
+                name = it.name,
+                originalPath = it.path,
+                isDirectory = it.isDirectory,
+                sizeBytes = it.sizeBytes,
+                deletedAt = 1L,
+            )
+        }
+        this.entries.value = this.entries.value + moved
+        return TrashMoveResult(succeeded = moved)
+    }
+    override suspend fun restore(id: String): OperationOutcome = OperationOutcome.Success
+    override suspend fun deletePermanently(id: String): OperationOutcome = OperationOutcome.Success
+    override suspend fun empty(): OperationOutcome = OperationOutcome.Success
+    override suspend fun purgeExpired(retentionDays: Int): Int = 0
 }

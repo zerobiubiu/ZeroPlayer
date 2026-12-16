@@ -5,13 +5,16 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.privateplayer.core.common.di.IoDispatcher
+import com.privateplayer.domain.model.ImportErrorKind
 import com.privateplayer.domain.model.ImportPreferences
 import com.privateplayer.domain.model.ImportTask
 import com.privateplayer.domain.model.ImportTaskState
+import com.privateplayer.domain.model.classifyImportError
 import com.privateplayer.domain.model.StorageUsage
 import com.privateplayer.domain.repository.ImportRepository
 import com.privateplayer.domain.repository.StorageRepository
 import com.privateplayer.domain.repository.SettingsRepository
+import com.privateplayer.domain.repository.TrashRepository
 import com.privateplayer.domain.repository.WebUploadController
 import com.privateplayer.domain.repository.WebUploadState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,6 +39,7 @@ data class ImportUiState(
     val usage: StorageUsage = StorageUsage(0, 0, 0, 0, 0),
     val notices: List<String> = emptyList(),
     val enqueuing: Boolean = false,
+    val spaceShortage: Boolean = false,
 )
 
 @HiltViewModel
@@ -45,12 +49,14 @@ class ImportViewModel @Inject constructor(
     storageRepository: StorageRepository,
     private val settingsRepository: SettingsRepository,
     private val webUploadController: WebUploadController,
+    private val trashRepository: TrashRepository,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
     private data class Local(
         val notices: List<String> = emptyList(),
         val enqueuing: Boolean = false,
+        val spaceShortage: Boolean = false,
     )
 
     private val local = MutableStateFlow(Local())
@@ -68,6 +74,11 @@ class ImportViewModel @Inject constructor(
     val freeBytes: StateFlow<Long> = storageRepository.observeFreeBytes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
+    /** 回收站占用，用于空间不足时提供一键释放入口。 */
+    val trashBytes: StateFlow<Long> = trashRepository.observeEntries()
+        .map { entries -> entries.sumOf { it.sizeBytes } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
     val uiState: StateFlow<ImportUiState> = combine(
         importRepository.observeTasks(),
         local,
@@ -77,6 +88,7 @@ class ImportViewModel @Inject constructor(
             finishedTasks = tasks.filter { !it.state.isActive },
             notices = localState.notices,
             enqueuing = localState.enqueuing,
+            spaceShortage = localState.spaceShortage,
         )
     }
         .flowOn(ioDispatcher)
@@ -99,8 +111,8 @@ class ImportViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
 
-    fun startWebUpload(directory: String = "") {
-        webUploadController.start(directory)
+    fun startWebUpload(directory: String = "", requirePin: Boolean = false) {
+        webUploadController.start(directory, requirePin)
     }
 
     fun stopWebUpload() {
@@ -124,7 +136,15 @@ class ImportViewModel @Inject constructor(
                         add(context.getString(R.string.import_notice_rejected, rejected.displayName, rejected.reason))
                     }
                 }
-                if (notices.isNotEmpty()) local.update { it.copy(notices = it.notices + notices) }
+                val spaceShortage = result.rejected.any {
+                    classifyImportError(it.reason, isWebUpload = false) == ImportErrorKind.Space
+                }
+                local.update {
+                    it.copy(
+                        notices = if (notices.isNotEmpty()) it.notices + notices else it.notices,
+                        spaceShortage = spaceShortage,
+                    )
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
@@ -144,6 +164,19 @@ class ImportViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setDuplicateDetection(enabled) }
     }
 
+    fun emptyTrash() {
+        viewModelScope.launch {
+            try {
+                trashRepository.empty()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                val reason = error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.import_unknown_error)
+                mutableTaskActionError.value = context.getString(R.string.import_notice_enqueue_failed, reason)
+            }
+        }
+    }
+
     fun dismissNotices() {
         local.update { it.copy(notices = emptyList()) }
     }
@@ -154,6 +187,27 @@ class ImportViewModel @Inject constructor(
 
     fun retry(taskId: String) {
         performTaskAction(R.string.import_retry_failed) { importRepository.retry(taskId) }
+    }
+
+    /** 批量重试全部失败且可重试的任务。 */
+    fun retryAllFailed() {
+        val ids = uiState.value.finishedTasks
+            .filter { it.failureKind?.canRetry == true }
+            .map { it.id }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            for (id in ids) {
+                try {
+                    importRepository.retry(id)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    val reason = error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.import_unknown_error)
+                    mutableTaskActionError.value = context.getString(R.string.import_retry_failed, reason)
+                    break
+                }
+            }
+        }
     }
 
     fun remove(taskId: String, onRemoved: (String) -> Unit) {

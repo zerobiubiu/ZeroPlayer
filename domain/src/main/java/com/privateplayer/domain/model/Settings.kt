@@ -21,6 +21,43 @@ enum class HomeSortOption(@StringRes val labelRes: Int) {
     PROGRESS_DESC(R.string.option_home_sort_progress_desc),
 }
 
+/** 首页文件列表视图模式。 */
+enum class HomeViewMode(@StringRes val labelRes: Int) {
+    COMPACT(R.string.option_home_view_compact),
+    THUMBNAIL(R.string.option_home_view_thumbnail),
+}
+
+/** 播放页屏幕方向策略。 */
+enum class PlayerOrientationMode(@StringRes val labelRes: Int) {
+    AUTO(R.string.option_orientation_auto),
+    PORTRAIT(R.string.option_orientation_portrait),
+    LANDSCAPE(R.string.option_orientation_landscape),
+    SYSTEM(R.string.option_orientation_system),
+}
+
+/** 播放页按主页键离开时的行为。 */
+enum class LeavePlayerAction(@StringRes val labelRes: Int) {
+    BACKGROUND_AUDIO(R.string.option_leave_background),
+    PIP(R.string.option_leave_pip),
+    PAUSE(R.string.option_leave_pause),
+}
+
+/** 应用锁在离开后重新锁定的冷却时间。 */
+enum class AppLockTimeout(@StringRes val labelRes: Int, val graceMillis: Long) {
+    IMMEDIATE(R.string.option_lock_immediate, 0L),
+    AFTER_30S(R.string.option_lock_after_30s, 30_000L),
+    AFTER_1M(R.string.option_lock_after_1m, 60_000L),
+    AFTER_5M(R.string.option_lock_after_5m, 300_000L),
+}
+
+/** 回收站自动清理周期。 */
+enum class TrashRetention(@StringRes val labelRes: Int, val days: Int?) {
+    SEVEN_DAYS(R.string.option_trash_7_days, 7),
+    FOURTEEN_DAYS(R.string.option_trash_14_days, 14),
+    THIRTY_DAYS(R.string.option_trash_30_days, 30),
+    IMMEDIATE(R.string.option_trash_immediate, null),
+}
+
 /** 画面比例（播放器）。 */
 enum class VideoAspect(@StringRes val labelRes: Int) {
     FIT(R.string.option_aspect_fit),
@@ -105,6 +142,10 @@ data class PlaybackPreferences(
     val longPressSpeed: Float = 2.0f,
     /** 快进/快退与拖动优先按关键帧定位，显著减轻高码率大 GOP 视频跳转卡顿。 */
     val fastSeekEnabled: Boolean = false,
+    /** 播放页屏幕方向策略；手动旋转后本次会话优先使用用户选择。 */
+    val orientationMode: PlayerOrientationMode = PlayerOrientationMode.AUTO,
+    /** 按主页键离开播放页时的处理方式。 */
+    val leaveAction: LeavePlayerAction = LeavePlayerAction.BACKGROUND_AUDIO,
 )
 
 /** 文本字幕显示偏好；默认保留 ASS 自带的排版，不改变位图字幕的字形。 */
@@ -128,12 +169,28 @@ data class GesturePreferences(
     val longPressSpeedEnabled: Boolean = true,
     /** 滑动进度时是否震动；部分设备没有线性马达或手感较差，允许关闭。 */
     val hapticsEnabled: Boolean = true,
+    /** 首次进入播放页的手势轻引导是否已经确认。 */
+    val playbackGuideSeen: Boolean = false,
 )
 
 /** 显示偏好。 */
 data class DisplayPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val homeSortOption: HomeSortOption = HomeSortOption.NAME_ASC,
+    val homeViewMode: HomeViewMode = HomeViewMode.COMPACT,
+)
+
+/** 隐私与安全偏好。 */
+data class PrivacyPreferences(
+    val secureScreen: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val appLockTimeout: AppLockTimeout = AppLockTimeout.AFTER_1M,
+    val hideNotificationTitle: Boolean = false,
+)
+
+/** 存储与回收站偏好。 */
+data class StoragePreferences(
+    val trashRetention: TrashRetention = TrashRetention.FOURTEEN_DAYS,
 )
 
 /** 导入偏好。 */
@@ -149,6 +206,8 @@ data class AppSettings(
     val gesture: GesturePreferences = GesturePreferences(),
     val display: DisplayPreferences = DisplayPreferences(),
     val import: ImportPreferences = ImportPreferences(),
+    val privacy: PrivacyPreferences = PrivacyPreferences(),
+    val storage: StoragePreferences = StoragePreferences(),
 )
 
 /** 存储占用统计（设置页“存储管理”）。 */

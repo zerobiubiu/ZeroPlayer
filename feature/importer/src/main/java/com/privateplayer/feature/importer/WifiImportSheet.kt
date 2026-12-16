@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -55,6 +57,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -64,6 +67,8 @@ import com.privateplayer.core.common.format.formatBytes
 import com.privateplayer.core.design.R as DesignR
 import com.privateplayer.core.design.components.SwitchRow
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.core.design.theme.tabular
+import com.privateplayer.domain.model.ImportErrorKind
 import com.privateplayer.domain.repository.WebTransferRecord
 import com.privateplayer.domain.repository.WebTransferState
 import com.privateplayer.domain.repository.WebUploadEndpoint
@@ -81,12 +86,14 @@ fun WifiImportSheet(
 ) {
     val state by viewModel.webUploadState.collectAsStateWithLifecycle()
     val freeBytes by viewModel.freeBytes.collectAsStateWithLifecycle()
+    val trashBytes by viewModel.trashBytes.collectAsStateWithLifecycle()
     val preferences by viewModel.importPreferences.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val active = state.status == WebUploadStatus.STARTING || state.status == WebUploadStatus.RUNNING
     val endpoints = if (state.status == WebUploadStatus.RUNNING) state.endpoints else emptyList()
     val networkCounts = remember(endpoints) { endpoints.groupingBy { it.kind }.eachCount() }
     val inset = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenHorizontal)
+    var requirePin by rememberSaveable { mutableStateOf(false) }
 
     // 恢复入口取决于系统授权，而不是上一次请求的回调；重开面板或进程后仍可去设置。
     var hasPermission by remember(context) { mutableStateOf(context.hasLocalNetworkPermission()) }
@@ -95,7 +102,7 @@ fun WifiImportSheet(
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPermission = granted
-        if (granted) viewModel.startWebUpload(directory)
+        if (granted) viewModel.startWebUpload(directory, requirePin)
     }
 
     val clipLabel = stringResource(R.string.wifi_clip_label)
@@ -116,7 +123,10 @@ fun WifiImportSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .align(Alignment.CenterHorizontally),
             contentPadding = PaddingValues(bottom = Spacing.xl),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
@@ -136,16 +146,23 @@ fun WifiImportSheet(
                                 viewModel.stopWebUpload()
                             }) { Text(stringResource(R.string.wifi_stop)) }
                         }
+                        state.accessPin?.let { pin -> AccessPinCard(pin) }
                         WifiRiskNotice()
                     } else {
                         ServiceStatus(state.status)
                         TransferDestination(directory, freeBytes)
+                        SwitchRow(
+                            title = stringResource(R.string.wifi_pin_toggle),
+                            description = stringResource(R.string.wifi_pin_toggle_desc),
+                            checked = requirePin,
+                            onCheckedChange = { requirePin = it },
+                        )
                         WifiRiskNotice()
                         Button(onClick = {
                             if (Build.VERSION.SDK_INT >= 37 && !context.hasLocalNetworkPermission()) {
                                 permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
                             } else {
-                                viewModel.startWebUpload(directory)
+                                viewModel.startWebUpload(directory, requirePin)
                             }
                         }) { Text(stringResource(R.string.wifi_start)) }
                         if (!hasPermission) PermissionRecovery()
@@ -163,7 +180,21 @@ fun WifiImportSheet(
             }
             if (endpoints.isNotEmpty()) {
                 item { SectionTitle(R.string.wifi_browser_addresses, inset) }
-                items(endpoints, key = { it.url }) { endpoint ->
+                item {
+                    Column(
+                        modifier = inset,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        QrCodeCard(endpoints.first().url)
+                        Text(
+                            stringResource(R.string.wifi_qr_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                itemsIndexed(endpoints, key = { _, endpoint -> endpoint.url }) { _, endpoint ->
                     EndpointRow(
                         endpoint = endpoint,
                         showInterface = networkCounts.getValue(endpoint.kind) > 1,
@@ -213,9 +244,11 @@ fun WifiImportSheet(
                 items(state.transfers, key = { it.id }) { transfer ->
                     TransferRow(
                         transfer = transfer,
+                        trashBytes = trashBytes,
                         modifier = inset,
                         onRetry = { transfer.taskId?.let(viewModel::retry) },
                         onCancel = { transfer.taskId?.let(viewModel::cancel) },
+                        onEmptyTrash = viewModel::emptyTrash,
                     )
                 }
             } else if (state.status == WebUploadStatus.RUNNING) {
@@ -303,6 +336,37 @@ private fun TransferDestination(path: String, freeBytes: Long) {
 
 /** F-09：风险紧邻启停，文字与图标共同表达，不依赖警示色。 */
 @Composable
+private fun AccessPinCard(pin: String) {
+    val label = stringResource(R.string.wifi_pin_a11y, pin.map { it.toString() }.joinToString(" "))
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = label },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
+            Text(
+                stringResource(R.string.wifi_pin_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                pin.chunked(3).joinToString(" "),
+                style = MaterialTheme.typography.headlineSmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                stringResource(R.string.wifi_pin_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun WifiRiskNotice() {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
@@ -378,7 +442,14 @@ private fun EndpointRow(
 }
 
 @Composable
-private fun TransferRow(transfer: WebTransferRecord, modifier: Modifier, onRetry: () -> Unit, onCancel: () -> Unit) {
+private fun TransferRow(
+    transfer: WebTransferRecord,
+    trashBytes: Long,
+    modifier: Modifier,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+    onEmptyTrash: () -> Unit,
+) {
     val stateLabel = stringResource(
         when (transfer.state) {
             WebTransferState.RECEIVING -> R.string.wifi_transfer_receiving
@@ -416,6 +487,11 @@ private fun TransferRow(transfer: WebTransferRecord, modifier: Modifier, onRetry
             TextButton(onClick = onRetry) { Text(stringResource(R.string.wifi_retry_save)) }
         } else if (transfer.taskId != null && transfer.state == WebTransferState.IMPORTING) {
             TextButton(onClick = onCancel) { Text(stringResource(R.string.wifi_cancel_save)) }
+        }
+        if (failure == ImportErrorKind.Space && trashBytes > 0L) {
+            TextButton(onClick = onEmptyTrash) {
+                Text(stringResource(R.string.wifi_clear_trash_release, formatBytes(trashBytes)))
+            }
         }
     }
 }

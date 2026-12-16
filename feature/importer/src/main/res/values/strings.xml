@@ -20,8 +20,15 @@
     <string name="wifi_start">启动服务</string>
     <string name="wifi_stop">停止服务</string>
     <string name="wifi_usage_note">关闭面板不会停服；传输后可在此处或通知中停止服务。</string>
+    <string name="wifi_pin_toggle">访问口令（单次生效）</string>
+    <string name="wifi_pin_toggle_desc">启动时生成 6 位数字口令，停止服务立即失效。</string>
+    <string name="wifi_pin_label">本次访问口令</string>
+    <string name="wifi_pin_hint">浏览器打开地址后输入此口令；停止服务后口令失效。</string>
+    <string name="wifi_pin_a11y">本次访问口令 %1$s</string>
+    <string name="wifi_qr_description">扫码打开 Wi-Fi 导入页面</string>
+    <string name="wifi_qr_hint">手机或平板扫码打开</string>
     <string name="wifi_risk_title">同一局域网内，能连接的设备可读写、删除文件</string>
-    <string name="wifi_risk_detail">HTTP 明文传输，没有登录或访问令牌。仅在可信网络使用。</string>
+    <string name="wifi_risk_detail">访问口令只防止同网段他人顺手打开；HTTP 仍为明文传输，不可用于公共不可信 Wi-Fi。</string>
     <string name="wifi_permission_denied">尚未获得局域网权限，可在启动时申请或前往系统设置。</string>
     <string name="wifi_permission_manual">请打开系统设置，在本应用的权限中允许局域网访问。</string>
     <string name="wifi_go_settings">去设置</string>
@@ -36,6 +43,7 @@
     <string name="wifi_transfer_size_progress">%1$s / %2$s</string>
     <string name="wifi_retry_save">重试保存</string>
     <string name="wifi_cancel_save">取消保存</string>
+    <string name="wifi_clear_trash_release">清空回收站释放 %1$s</string>
 
     <!-- 导入任务反馈（通知文案；F-12 阶段 2D 再做逐条渲染） -->
     <string name="import_notice_enqueued">已加入 %1$d 个导入任务</string>

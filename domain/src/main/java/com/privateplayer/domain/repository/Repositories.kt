@@ -17,8 +17,6 @@ interface MediaRepository {
 
     fun observeRecentlyAdded(limit: Int): Flow<List<Media>>
 
-    fun observeContinueWatching(limit: Int): Flow<List<Media>>
-
     fun observeFavorites(limit: Int): Flow<List<Media>>
 
     fun observeRecentlyPlayed(limit: Int): Flow<List<Media>>
@@ -54,6 +52,9 @@ interface MediaRepository {
     suspend fun setSelectedSubtitleTrack(mediaId: Long, trackId: String?)
 
     suspend fun setSubtitleDelayMs(mediaId: Long, delayMs: Long)
+
+    /** 清除全部播放进度与续播记录，保留视频文件本体。 */
+    suspend fun clearAllPlaybackProgress(): OperationOutcome = OperationOutcome.Success
 }
 
 interface FolderRepository {
@@ -146,6 +147,24 @@ interface SettingsRepository {
     suspend fun setGenerateThumbnails(enabled: Boolean)
 
     suspend fun setDuplicateDetection(enabled: Boolean)
+
+    suspend fun setHomeViewMode(mode: com.privateplayer.domain.model.HomeViewMode) {}
+
+    suspend fun setPlayerOrientationMode(mode: com.privateplayer.domain.model.PlayerOrientationMode) {}
+
+    suspend fun setLeavePlayerAction(action: com.privateplayer.domain.model.LeavePlayerAction) {}
+
+    suspend fun setSecureScreen(enabled: Boolean) {}
+
+    suspend fun setAppLockEnabled(enabled: Boolean) {}
+
+    suspend fun setAppLockTimeout(timeout: com.privateplayer.domain.model.AppLockTimeout) {}
+
+    suspend fun setHideNotificationTitle(enabled: Boolean) {}
+
+    suspend fun setTrashRetention(retention: com.privateplayer.domain.model.TrashRetention) {}
+
+    suspend fun setPlaybackGuideSeen(seen: Boolean) {}
 }
 
 /** 导入队列。任务持久化后交给 WorkManager 执行，进程被杀后可恢复。 */

@@ -30,13 +30,20 @@ object Spacing {
 
     /** 底部导航覆盖后的内容底部留白。 */
     val contentBottom = 96.dp
+
+    /** 沉浸式底部浮动导入按钮可见时的列表底部留白。 */
+    val fabInset = 88.dp
 }
+
+/** 等宽数字排版：消除时间、百分比与文件大小跳动时的水平抖动。 */
+fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 /**
  * 圆角单一语义刻度（F-35）：所有圆角从这里取值，Shapes 由其派生，避免两套数值冲突。
  * thumbnail=小元素（缩略图/进度条），card=卡片/容器，sheet=底部面板/对话框，pill=胶囊。
  */
 object Radius {
+    val preview = 8.dp
     val thumbnail = 12.dp
     val card = 16.dp
     val sheet = 28.dp
@@ -58,19 +65,6 @@ object PrivatePlayerTypography {
     private val family: FontFamily = FontFamily.Default
 
     val typography = Typography(
-        displaySmall = TextStyle(
-            fontFamily = family,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 34.sp,
-            lineHeight = 40.sp,
-            letterSpacing = (-0.4).sp,
-        ),
-        headlineMedium = TextStyle(
-            fontFamily = family,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 28.sp,
-            lineHeight = 34.sp,
-        ),
         headlineSmall = TextStyle(
             fontFamily = family,
             fontWeight = FontWeight.SemiBold,
@@ -143,9 +137,20 @@ val LocalSpacing = staticCompositionLocalOf { Spacing }
 @Composable
 fun PrivatePlayerTheme(
     darkTheme: Boolean,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val colorScheme = when {
+        dynamicColor && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S ->
+            if (darkTheme) {
+                androidx.compose.material3.dynamicDarkColorScheme(context)
+            } else {
+                androidx.compose.material3.dynamicLightColorScheme(context)
+            }
+        darkTheme -> DarkColorScheme
+        else -> LightColorScheme
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,

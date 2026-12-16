@@ -19,28 +19,13 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface MediaDao {
 
-    @Query("SELECT * FROM media ORDER BY addedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM media WHERE relativePath NOT LIKE '.trash/%' ORDER BY addedAt DESC LIMIT :limit")
     fun observeRecentlyAdded(limit: Int): Flow<List<MediaEntity>>
 
-    /**
-     * 继续观看：有播放进度但尚未看完（留 2% 余量，避免片尾字幕导致永久残留）。
-     */
-    @Query(
-        """
-        SELECT * FROM media
-        WHERE playbackPositionMs > 0
-          AND durationMs > 0
-          AND playbackPositionMs < durationMs * 0.98
-        ORDER BY lastPlayedAt DESC
-        LIMIT :limit
-        """,
-    )
-    fun observeContinueWatching(limit: Int): Flow<List<MediaEntity>>
-
-    @Query("SELECT * FROM media WHERE lastPlayedAt IS NOT NULL ORDER BY lastPlayedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM media WHERE lastPlayedAt IS NOT NULL AND relativePath NOT LIKE '.trash/%' ORDER BY lastPlayedAt DESC LIMIT :limit")
     fun observeRecentlyPlayed(limit: Int): Flow<List<MediaEntity>>
 
-    @Query("SELECT * FROM media WHERE isFavorite = 1 ORDER BY addedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM media WHERE isFavorite = 1 AND relativePath NOT LIKE '.trash/%' ORDER BY addedAt DESC LIMIT :limit")
     fun observeFavorites(limit: Int): Flow<List<MediaEntity>>
 
     @Query("SELECT * FROM media WHERE id = :id")
@@ -140,10 +125,10 @@ interface MediaDao {
     @Query("SELECT relativePath FROM media")
     suspend fun allRelativePaths(): List<String>
 
-    @Query("SELECT COUNT(*) FROM media")
+    @Query("SELECT COUNT(*) FROM media WHERE relativePath NOT LIKE '.trash/%'")
     fun observeTotalCount(): Flow<Int>
 
-    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM media")
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM media WHERE relativePath NOT LIKE '.trash/%'")
     fun observeTotalBytes(): Flow<Long>
 
     @Insert
@@ -161,6 +146,31 @@ interface MediaDao {
 
     @Query("UPDATE media SET subtitleDelayMs = :delayMs WHERE id = :id")
     suspend fun setSubtitleDelayMs(id: Long, delayMs: Long)
+
+    @Query(
+        """
+        UPDATE media
+        SET playbackPositionMs = 0, playedDurationMs = 0, lastPlayedAt = NULL,
+            playCount = 0, updatedAt = :now
+        """,
+    )
+    suspend fun clearAllPlaybackProgress(now: Long)
+
+    @Query("DELETE FROM playback_history")
+    suspend fun clearPlaybackHistory()
+
+    @Query("UPDATE media SET relativePath = :newPath, updatedAt = :now WHERE relativePath = :oldPath")
+    suspend fun applyTrashFileMove(oldPath: String, newPath: String, now: Long)
+
+    @Query(
+        """
+        UPDATE media
+        SET relativePath = :newPrefix || substr(relativePath, length(:oldPrefix) + 1),
+            updatedAt = :now
+        WHERE relativePath >= :oldPrefix AND relativePath < :oldPrefixEnd
+        """,
+    )
+    suspend fun applyTrashPrefixMove(oldPrefix: String, oldPrefixEnd: String, newPrefix: String, now: Long)
 
     @Query(
         """

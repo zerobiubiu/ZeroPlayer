@@ -3,18 +3,19 @@ package com.privateplayer.media
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -33,12 +34,14 @@ import kotlinx.coroutines.launch
  * 以便完全控制沉浸式状态栏、屏幕方向与常亮。
  */
 @AndroidEntryPoint
-class MainActivity : ComponentActivity(), PlayerVolumeKeyHost {
+class MainActivity : FragmentActivity(), PlayerVolumeKeyHost {
 
     private val externalIntents: ExternalIntentViewModel by viewModels()
     private val fileTransfers: FileTransferViewModel by viewModels()
     private val imports: ImportViewModel by viewModels()
     private var playerVolumeKeyHandler: ((KeyEvent) -> Boolean)? = null
+    private var playerLeaveHintHandler: (() -> Unit)? = null
+    private var pipModeListener: ((Boolean) -> Unit)? = null
     private var notificationPermissionPrompted = false
 
     private val notificationPermissionLauncher =
@@ -89,6 +92,24 @@ class MainActivity : ComponentActivity(), PlayerVolumeKeyHost {
 
     override fun setPlayerVolumeKeyHandler(handler: ((KeyEvent) -> Boolean)?) {
         playerVolumeKeyHandler = handler
+    }
+
+    override fun setPlayerLeaveHintHandler(handler: (() -> Unit)?) {
+        playerLeaveHintHandler = handler
+    }
+
+    override fun setPipModeListener(listener: ((Boolean) -> Unit)?) {
+        pipModeListener = listener
+    }
+
+    override fun onUserLeaveHint() {
+        playerLeaveHintHandler?.invoke()
+        super.onUserLeaveHint()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipModeListener?.invoke(isInPictureInPictureMode)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

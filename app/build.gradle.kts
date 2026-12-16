@@ -42,8 +42,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // 默认版本也按 major*10000 + minor*100 + patch 编码，标签构建可以覆盖。
-        versionCode = releaseVersionCode ?: 10501
-        versionName = releaseVersionName ?: "1.5.1"
+        versionCode = releaseVersionCode ?: 10602
+        versionName = releaseVersionName ?: "1.6.2"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -100,6 +100,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
+    implementation(libs.compose.material3.window.size)
     implementation(libs.compose.material.icons.extended)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
@@ -122,6 +123,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.media3.common)
     implementation(libs.media3.session)
+    implementation(libs.androidx.biometric)
 
     implementation(project(":core:common"))
     implementation(project(":core:design"))

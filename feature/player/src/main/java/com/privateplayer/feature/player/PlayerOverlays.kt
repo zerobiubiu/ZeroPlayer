@@ -2,19 +2,26 @@ package com.privateplayer.feature.player
 
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -30,17 +37,20 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,28 +58,37 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatDuration
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.feature.player.R
 import com.privateplayer.core.playback.PlaybackSnapshot
 import com.privateplayer.core.playback.PlaybackStatus
@@ -151,6 +170,8 @@ fun PlayerTopBar(
     onOpenSubtitle: () -> Unit,
     onOpenMore: () -> Unit,
     modifier: Modifier = Modifier,
+    onEnterPip: (() -> Unit)? = null,
+    hasNonDefaultState: Boolean = false,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -178,11 +199,37 @@ fun PlayerTopBar(
         IconButton(onClick = onRotate) {
             Icon(Icons.Outlined.ScreenRotation, contentDescription = stringResource(R.string.player_rotate), tint = PlayerText)
         }
+        if (onEnterPip != null) {
+            IconButton(onClick = onEnterPip) {
+                Icon(
+                    Icons.Outlined.PictureInPictureAlt,
+                    contentDescription = stringResource(R.string.player_pip),
+                    tint = PlayerText,
+                )
+            }
+        }
         IconButton(onClick = onOpenSubtitle) {
             Icon(Icons.Outlined.ClosedCaption, contentDescription = stringResource(R.string.player_subtitle), tint = PlayerText)
         }
-        IconButton(onClick = onOpenMore) {
-            Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.player_more), tint = PlayerText)
+        val nonDefaultLabel = stringResource(R.string.player_non_default_state)
+        Box {
+            IconButton(
+                onClick = onOpenMore,
+                modifier = Modifier.semantics {
+                    if (hasNonDefaultState) stateDescription = nonDefaultLabel
+                },
+            ) {
+                Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.player_more), tint = PlayerText)
+            }
+            if (hasNonDefaultState) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 10.dp)
+                        .size(8.dp)
+                        .background(PlayerTokens.Warning, CircleShape),
+                )
+            }
         }
     }
 }
@@ -204,6 +251,7 @@ fun PlayerBottomControls(
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
     onScrubbingChanged: (Boolean) -> Unit = {},
+    onLock: () -> Unit = {},
 ) {
     PlayerBottomControlsLayout(
         status = snapshot.status,
@@ -226,6 +274,7 @@ fun PlayerBottomControls(
         onPlayPause = onPlayPause,
         speedControl = speedControl,
         onOpenQueue = onOpenQueue,
+        onLock = onLock,
         modifier = modifier,
     )
 }
@@ -245,6 +294,7 @@ internal fun PlayerBottomControlsHost(
     speedControl: @Composable (Modifier) -> Unit,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    onLock: () -> Unit = {},
 ) {
     PlayerBottomControlsLayout(
         status = status,
@@ -263,6 +313,7 @@ internal fun PlayerBottomControlsHost(
         onPlayPause = onPlayPause,
         speedControl = speedControl,
         onOpenQueue = onOpenQueue,
+        onLock = onLock,
         modifier = modifier,
     )
 }
@@ -278,6 +329,7 @@ private fun PlayerBottomControlsLayout(
     speedControl: @Composable (Modifier) -> Unit,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    onLock: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -286,17 +338,22 @@ private fun PlayerBottomControlsLayout(
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
             )
-            .padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = PlayerTokens.GapLarge),
+            .padding(
+                start = PlayerTokens.BottomBarHorizontal,
+                end = PlayerTokens.BottomBarHorizontal,
+                top = PlayerTokens.BottomBarTop,
+                bottom = PlayerTokens.GapLarge,
+            ),
     ) {
         progressSection()
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val transportsWidth = PlayerTokens.TransportSize * 2 + PlayerTokens.TransportLargeSize
-            val doubleEdge = maxWidth - transportsWidth
             val labelSize = MaterialTheme.typography.labelLarge.fontSize
             val buttonWidth = maxOf(
                 PlayerTokens.SpeedButtonWidth,
                 with(LocalDensity.current) { labelSize.toDp() } * 3.5f + Spacing.lg,
             )
+            val rightActionsWidth = PlayerTokens.MinTouchTarget * 2 + Spacing.sm
             val transport: @Composable (Dp) -> Unit = { gap ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
                     PlayerTransportButton(
@@ -318,26 +375,30 @@ private fun PlayerBottomControlsLayout(
                     )
                 }
             }
-            val queue: @Composable () -> Unit = {
-                IconButton(onClick = onOpenQueue) {
-                    Icon(Icons.AutoMirrored.Outlined.QueueMusic, contentDescription = stringResource(R.string.player_queue), tint = PlayerText)
+            val rightActions: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onLock) {
+                        Icon(Icons.Outlined.Lock, contentDescription = stringResource(R.string.player_lock_screen), tint = PlayerText)
+                    }
+                    IconButton(onClick = onOpenQueue) {
+                        Icon(Icons.AutoMirrored.Outlined.QueueMusic, contentDescription = stringResource(R.string.player_queue), tint = PlayerText)
+                    }
                 }
             }
-            if (doubleEdge >= PlayerTokens.MinTouchTarget * 2) {
-                val edge = minOf(buttonWidth, doubleEdge / 2)
-                val gap = ((doubleEdge - edge * 2) / 2).coerceAtMost(Spacing.xl)
+            if (maxWidth - transportsWidth >= buttonWidth + rightActionsWidth + Spacing.sm) {
+                val gap = ((maxWidth - transportsWidth - buttonWidth - rightActionsWidth) / 2).coerceAtMost(Spacing.xl)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    speedControl(Modifier.width(edge))
+                    speedControl(Modifier.width(buttonWidth))
                     transport(gap)
-                    Box(Modifier.width(edge), contentAlignment = Alignment.CenterEnd) { queue() }
+                    Box(Modifier.width(rightActionsWidth), contentAlignment = Alignment.CenterEnd) { rightActions() }
                 }
             } else {
-                // 分屏等极窄窗口：宁可分行，也不缩小触点或挤掉队列。
-                val edge = minOf(buttonWidth, (maxWidth - PlayerTokens.MinTouchTarget).coerceAtLeast(0.dp))
+                // 分屏等极窄窗口：宁可分行，也不缩小触点或挤掉锁定与队列。
+                val edge = minOf(buttonWidth, (maxWidth - rightActionsWidth).coerceAtLeast(0.dp))
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         speedControl(Modifier.width(edge))
-                        queue()
+                        rightActions()
                     }
                     transport(0.dp)
                 }
@@ -346,6 +407,13 @@ private fun PlayerBottomControlsLayout(
     }
 }
 
+private data class SeekScrub(
+    val startFraction: Float,
+    val fraction: Float,
+    val cancelled: Boolean,
+    val basePositionMs: Long,
+)
+
 @Composable
 private fun PlayerProgressSection(
     progress: PlayerProgressState,
@@ -353,10 +421,11 @@ private fun PlayerProgressSection(
     onSeekCommit: (Float) -> Unit,
     onScrubbingChanged: (Boolean) -> Unit,
 ) {
-    var scrubValue by remember { mutableStateOf<Float?>(null) }
+    var scrub by remember { mutableStateOf<SeekScrub?>(null) }
     val duration = progress.durationMs.coerceAtLeast(0L)
-    val sliderValue = scrubValue ?: if (duration > 0L) (progress.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val shownPosition = scrubValue?.let { (it * duration).toLong() } ?: progress.positionMs.coerceAtLeast(0L)
+    val baseFraction = if (duration > 0L) (progress.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val shownFraction = scrub?.fraction ?: baseFraction
+    val shownPosition = if (scrub != null) (shownFraction * duration).toLong() else progress.positionMs.coerceAtLeast(0L)
     val remaining = calculateRemainingDurationMs(
         durationMs = duration,
         positionMs = shownPosition,
@@ -364,60 +433,228 @@ private fun PlayerProgressSection(
         ended = progress.status == PlaybackStatus.ENDED,
     )
     val progressDescription = stringResource(R.string.player_progress)
-    val sliderColors = SliderDefaults.colors(
-        thumbColor = PlayerText,
-        activeTrackColor = PlayerAccent,
-        inactiveTrackColor = PlayerText.copy(alpha = 0.28f),
+    val fontScale = LocalDensity.current.fontScale
+    val timeText = stringResource(
+        R.string.player_time_format,
+        if (shownPosition == 0L) "00:00" else formatDuration(shownPosition),
+        formatDuration(duration),
+    )
+    val remainingText = stringResource(
+        R.string.player_remaining_format,
+        when {
+            duration == 0L -> formatDuration(duration)
+            remaining == 0L -> "00:00"
+            else -> formatDuration(remaining)
+        },
     )
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = stringResource(
-                R.string.player_time_format,
-                if (shownPosition == 0L) "00:00" else formatDuration(shownPosition),
-                formatDuration(duration),
-            ),
-            style = MaterialTheme.typography.labelLarge,
-            color = PlayerText,
+    if (fontScale >= 1.5f) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                color = PlayerText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = remainingText,
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                color = PlayerTextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    } else {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                color = PlayerText,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = remainingText,
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                color = PlayerTextSecondary,
+            )
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val thumbDiameter = 14.dp
+        val bubbleWidth = 148.dp
+        val thumbX = (maxWidth - thumbDiameter) * shownFraction + thumbDiameter / 2
+        val bubbleX = (thumbX - bubbleWidth / 2).coerceIn(
+            0.dp,
+            (maxWidth - bubbleWidth).coerceAtLeast(0.dp),
         )
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = stringResource(
-                R.string.player_remaining_format,
-                when {
-                    duration == 0L -> formatDuration(duration)
-                    remaining == 0L -> "00:00"
-                    else -> formatDuration(remaining)
-                },
-            ),
-            style = MaterialTheme.typography.labelLarge,
-            color = PlayerTextSecondary,
+        scrub?.let { active ->
+            val targetMs = (active.fraction * duration).toLong()
+            SeekScrubBubble(
+                targetMs = targetMs,
+                deltaMs = targetMs - active.basePositionMs,
+                cancelled = active.cancelled,
+                modifier = Modifier
+                    .offset(x = bubbleX, y = (-76).dp)
+                    .width(bubbleWidth),
+            )
+        }
+        PlayerSeekSlider(
+            fraction = shownFraction,
+            enabled = duration > 0L,
+            description = progressDescription,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            onScrubStart = { fraction ->
+                val currentBase = progress.positionMs.coerceAtLeast(0L)
+                scrub = SeekScrub(
+                    startFraction = fraction,
+                    fraction = fraction,
+                    cancelled = false,
+                    basePositionMs = currentBase,
+                )
+                onScrubbingChanged(true)
+                onSeekPreview(fraction)
+            },
+            onScrubMove = { fraction, dyDp ->
+                val current = scrub ?: return@PlayerSeekSlider
+                val cancelledNow = current.cancelled || dyDp < -CANCEL_VERTICAL_DP
+                val nextFraction = if (cancelledNow) current.startFraction else fraction
+                scrub = current.copy(fraction = nextFraction, cancelled = cancelledNow)
+                onSeekPreview(nextFraction)
+            },
+            onScrubEnd = {
+                val current = scrub
+                scrub = null
+                onScrubbingChanged(false)
+                if (current != null && !current.cancelled) onSeekCommit(current.fraction)
+            },
+            onScrubCancel = {
+                scrub = null
+                onScrubbingChanged(false)
+            },
         )
     }
-    Slider(
-        value = sliderValue,
-        onValueChange = { value ->
-            if (scrubValue == null) onScrubbingChanged(true)
-            scrubValue = value
-            onSeekPreview(value)
-        },
-        onValueChangeFinished = {
-            val value = scrubValue ?: sliderValue
-            scrubValue = null
-            onScrubbingChanged(false)
-            onSeekCommit(value)
-        },
-        enabled = progress.durationMs > 0L,
-        colors = sliderColors,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .semantics { contentDescription = progressDescription },
-    )
 }
+
+@Composable
+private fun SeekScrubBubble(
+    targetMs: Long,
+    deltaMs: Long,
+    cancelled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val targetText = if (targetMs <= 0L) "00:00" else formatDuration(targetMs)
+    val sign = if (deltaMs >= 0L) "+" else "−"
+    val magnitude = abs(deltaMs)
+    val deltaText = stringResource(R.string.player_seek_delta_format, sign, "${magnitude / 1_000L}")
+    val cancelText = stringResource(R.string.player_seek_cancel_hint)
+    Column(
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.92f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = targetText,
+            style = MaterialTheme.typography.titleSmall.tabular(),
+            color = PlayerText,
+            maxLines = 1,
+        )
+        Text(
+            text = if (cancelled) "$deltaText · $cancelText" else deltaText,
+            style = MaterialTheme.typography.labelSmall.tabular(),
+            color = if (cancelled) PlayerTokens.Warning else PlayerTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PlayerSeekSlider(
+    fraction: Float,
+    enabled: Boolean,
+    description: String,
+    onScrubStart: (Float) -> Unit,
+    onScrubMove: (Float, Float) -> Unit,
+    onScrubEnd: () -> Unit,
+    onScrubCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val currentStart by rememberUpdatedState(onScrubStart)
+    val currentMove by rememberUpdatedState(onScrubMove)
+    val currentEnd by rememberUpdatedState(onScrubEnd)
+    val currentCancel by rememberUpdatedState(onScrubCancel)
+    BoxWithConstraints(
+        modifier = modifier
+            .semantics {
+                contentDescription = description
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                if (enabled) {
+                    setProgress { value ->
+                        val target = value.coerceIn(0f, 1f)
+                        currentStart(target)
+                        currentEnd()
+                        true
+                    }
+                }
+            }
+            .pointerInput(enabled, density) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val width = size.width.coerceAtLeast(1)
+                    fun fractionAt(x: Float) = (x / width).coerceIn(0f, 1f)
+                    var completed = false
+                    try {
+                        currentStart(fractionAt(down.position.x))
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            val dyDp = with(density) { (change.position.y - down.position.y).toDp().value }
+                            currentMove(fractionAt(change.position.x), dyDp)
+                            if (!change.pressed) {
+                                completed = true
+                                currentEnd()
+                                break
+                            }
+                        }
+                    } finally {
+                        if (!completed) currentCancel()
+                    }
+                }
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(PlayerTokens.TrackInactive, RoundedCornerShape(2.dp)),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .height(4.dp)
+                .background(PlayerAccent, RoundedCornerShape(2.dp)),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = (maxWidth - 14.dp) * fraction.coerceIn(0f, 1f))
+                .size(14.dp)
+                .background(PlayerText, CircleShape),
+        )
+    }
+}
+
+private const val CANCEL_VERTICAL_DP = 24f
 
 @Composable
 private fun PlayerTransportButton(
@@ -511,14 +748,14 @@ internal fun PlayerSeekGestureOverlay(
             ) {
                 Text(
                     text = stringResource(R.string.player_seek_target, targetText),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.tabular(),
                     color = PlayerText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(12.dp))
-                Text(text = deltaText, style = MaterialTheme.typography.titleSmall, color = PlayerText)
+                Text(text = deltaText, style = MaterialTheme.typography.titleSmall.tabular(), color = PlayerText)
             }
             Spacer(Modifier.height(6.dp))
             Box(
@@ -560,30 +797,91 @@ private fun formatSeekDelta(deltaMs: Long): String {
 internal fun PlayerFeedbackPill(message: String) {
     Text(
         text = message,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleSmall.tabular(),
         color = PlayerText,
         modifier = Modifier.background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp, vertical = 10.dp),
     )
 }
 
-/** 锁定态提示：单击浮层解锁。 */
+/** 锁定态提示：单击或长按浮层解锁；72% 黑曜石底在纯白画面仍达 7.5:1。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LockedIndicator(onUnlock: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(999.dp)
     Surface(
-        color = PlayerTokens.Scrim.copy(alpha = 0.45f),
-        shape = RoundedCornerShape(20.dp),
-        onClick = onUnlock,
-        modifier = modifier.defaultMinSize(minHeight = PlayerTokens.MinTouchTarget),
+        color = PlayerTokens.LockScrim,
+        contentColor = PlayerText,
+        shape = shape,
+        border = BorderStroke(1.dp, PlayerTokens.LockBorder),
+        modifier = modifier
+            .defaultMinSize(minHeight = PlayerTokens.MinTouchTarget)
+            .clip(shape)
+            .combinedClickable(onClick = onUnlock, onLongClick = onUnlock),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
             Icon(Icons.Outlined.Lock, contentDescription = null, tint = PlayerText, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(text = stringResource(R.string.player_locked_hint), style = MaterialTheme.typography.labelSmall, color = PlayerText)
+            Text(
+                text = stringResource(R.string.player_locked_hint),
+                style = MaterialTheme.typography.labelMedium,
+                color = PlayerText,
+            )
         }
+    }
+}
+
+/** 首次进入播放页的一次性轻量手势引导；只拦截按钮触摸，不打断视频手势。 */
+@Composable
+internal fun GestureGuideOverlay(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = PlayerTokens.LockScrim,
+            border = BorderStroke(1.dp, PlayerTokens.LockBorder),
+            modifier = Modifier.padding(Spacing.xl).widthIn(max = 360.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(Spacing.xl),
+                verticalArrangement = Arrangement.spacedBy(Spacing.md),
+            ) {
+                Text(
+                    text = stringResource(R.string.player_guide_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PlayerText,
+                )
+                GuideRow(Icons.Outlined.Brightness6, stringResource(R.string.player_guide_brightness))
+                GuideRow(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.player_guide_volume))
+                GuideRow(Icons.Outlined.SwapHoriz, stringResource(R.string.player_guide_seek))
+                GuideRow(Icons.Outlined.Speed, stringResource(R.string.player_guide_speed))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.player_dismiss), color = PlayerTokens.Accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideRow(icon: ImageVector, text: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Icon(icon, contentDescription = null, tint = PlayerTokens.Warning, modifier = Modifier.size(20.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = PlayerText)
     }
 }
 

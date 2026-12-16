@@ -34,6 +34,16 @@
     <!-- 锁定与错误 -->
     <string name="player_locked_hint">解锁屏幕</string>
     <string name="player_dismiss">知道了</string>
+    <string name="player_pip">画中画</string>
+    <string name="player_non_default_state">已启用非默认播放状态</string>
+    <string name="player_seek_cancel_hint">松开取消</string>
+
+    <!-- 首次手势轻引导 -->
+    <string name="player_guide_title">手势提示</string>
+    <string name="player_guide_brightness">左侧上下滑 · 调亮度</string>
+    <string name="player_guide_volume">右侧上下滑 · 调音量</string>
+    <string name="player_guide_seek">左右滑 · 调进度</string>
+    <string name="player_guide_speed">按住左下倍速键滑选 · 实时试播</string>
 
     <!-- 倍速面板 -->
     <string name="player_speed_sheet_title">播放速度</string>

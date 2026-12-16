@@ -64,6 +64,7 @@ class ImportViewModelTest {
             storageRepository = storage,
             settingsRepository = ImporterFakeSettingsRepository(),
             webUploadController = ImporterFakeWebController(),
+            trashRepository = ImporterFakeTrashRepository(),
             ioDispatcher = dispatcher,
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
@@ -139,8 +140,18 @@ private class ImporterFakeStorageRepository(private val freeBytes: Long) : Stora
 
 private class ImporterFakeWebController : WebUploadController {
     override val state: StateFlow<WebUploadState> = MutableStateFlow(WebUploadState())
-    override fun start(directory: String) = Unit
+    override fun start(directory: String, requirePin: Boolean) = Unit
     override fun stop() = Unit
+}
+
+private class ImporterFakeTrashRepository : com.privateplayer.domain.repository.TrashRepository {
+    override fun observeEntries(): Flow<List<com.privateplayer.domain.model.TrashEntry>> = MutableStateFlow(emptyList())
+    override suspend fun moveToTrash(entries: List<com.privateplayer.domain.repository.FileTreeEntry>): com.privateplayer.domain.model.TrashMoveResult =
+        com.privateplayer.domain.model.TrashMoveResult()
+    override suspend fun restore(id: String): OperationOutcome = OperationOutcome.Success
+    override suspend fun deletePermanently(id: String): OperationOutcome = OperationOutcome.Success
+    override suspend fun empty(): OperationOutcome = OperationOutcome.Success
+    override suspend fun purgeExpired(retentionDays: Int): Int = 0
 }
 
 private class ImporterFakeSettingsRepository : SettingsRepository {

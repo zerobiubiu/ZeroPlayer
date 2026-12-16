@@ -1,24 +1,33 @@
 package com.privateplayer.feature.settings
 
+import android.app.KeyguardManager
+import android.content.Context
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.privateplayer.core.common.di.ApplicationScope
 import com.privateplayer.core.common.di.IoDispatcher
 import com.privateplayer.core.playback.PlaybackEngineProvider
+import com.privateplayer.domain.model.AppLockTimeout
 import com.privateplayer.domain.model.AppSettings
+import com.privateplayer.domain.model.LeavePlayerAction
 import com.privateplayer.domain.model.OperationOutcome
 import com.privateplayer.domain.model.PlaybackProgressMode
+import com.privateplayer.domain.model.PlayerOrientationMode
 import com.privateplayer.domain.model.StorageUsage
+import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.model.SubtitleBackground
 import com.privateplayer.domain.model.SubtitleFont
 import com.privateplayer.domain.model.SubtitleFontStyle
 import com.privateplayer.domain.model.SubtitleTextColor
 import com.privateplayer.domain.model.ThemeMode
 import com.privateplayer.domain.model.VideoAspect
+import com.privateplayer.domain.repository.MediaRepository
 import com.privateplayer.domain.repository.SettingsRepository
 import com.privateplayer.domain.repository.StorageRepository
+import com.privateplayer.domain.repository.TrashRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +36,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -36,6 +46,8 @@ data class SettingsMessage(@StringRes val res: Int, val args: List<String> = emp
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val usage: StorageUsage = StorageUsage(0, 0, 0, 0, 0),
+    val trashBytes: Long = 0L,
+    val trashCount: Int = 0,
     val engineLabel: String = "",
     val engineDetail: String = "",
     val versionName: String = "",
@@ -47,6 +59,9 @@ data class SettingsUiState(
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val storageRepository: StorageRepository,
+    private val mediaRepository: MediaRepository,
+    private val trashRepository: TrashRepository,
+    @ApplicationContext private val context: Context,
     engineProvider: PlaybackEngineProvider,
     versionNameProvider: AppVersionNameProvider,
     @ApplicationScope private val applicationScope: CoroutineScope,
@@ -68,14 +83,22 @@ class SettingsViewModel @Inject constructor(
     private val engineDetail = engineProvider.backendDetail
     private val versionName: String = versionNameProvider.versionName()
 
+    private data class TrashSummary(val bytes: Long = 0L, val count: Int = 0)
+
+    private val trashSummary = trashRepository.observeEntries()
+        .map { entries -> TrashSummary(bytes = entries.sumOf { it.sizeBytes }, count = entries.size) }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.observeSettings(),
         storageRepository.observeUsage(),
+        trashSummary,
         message,
-    ) { settings, usage, messageValue ->
+    ) { settings, usage, trash, messageValue ->
         SettingsUiState(
             settings = settings,
             usage = usage,
+            trashBytes = trash.bytes,
+            trashCount = trash.count,
             engineLabel = engineLabel,
             engineDetail = engineDetail,
             versionName = versionName,
@@ -110,6 +133,41 @@ class SettingsViewModel @Inject constructor(
     fun setLongPressSpeed(speed: Float) = launchSetting { settingsRepository.setLongPressSpeed(speed) }
 
     fun setFastSeekEnabled(enabled: Boolean) = launchSetting { settingsRepository.setFastSeekEnabled(enabled) }
+
+    fun setPlayerOrientationMode(mode: PlayerOrientationMode) =
+        launchSetting { settingsRepository.setPlayerOrientationMode(mode) }
+
+    fun setLeavePlayerAction(action: LeavePlayerAction) =
+        launchSetting { settingsRepository.setLeavePlayerAction(action) }
+
+    fun setSecureScreen(enabled: Boolean) = launchSetting { settingsRepository.setSecureScreen(enabled) }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        if (enabled) {
+            val secure = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+            if (!secure) {
+                message.value = SettingsMessage(R.string.settings_privacy_no_lockscreen)
+                return
+            }
+        }
+        launchSetting { settingsRepository.setAppLockEnabled(enabled) }
+    }
+
+    fun setAppLockTimeout(timeout: AppLockTimeout) =
+        launchSetting { settingsRepository.setAppLockTimeout(timeout) }
+
+    fun setHideNotificationTitle(enabled: Boolean) =
+        launchSetting { settingsRepository.setHideNotificationTitle(enabled) }
+
+    fun setTrashRetention(retention: TrashRetention) =
+        launchSetting { settingsRepository.setTrashRetention(retention) }
+
+    fun clearPlaybackProgress() {
+        viewModelScope.launch {
+            message.value = mediaRepository.clearAllPlaybackProgress()
+                .toMessage(R.string.settings_playback_history_cleared)
+        }
+    }
 
     fun setSubtitleFontScale(scale: Float) = launchSetting { settingsRepository.setSubtitleFontScale(scale) }
     fun setSubtitleFont(font: SubtitleFont) = launchSetting { settingsRepository.setSubtitleFont(font) }

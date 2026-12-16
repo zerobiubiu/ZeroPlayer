@@ -111,15 +111,30 @@ internal fun asciiFallbackFileName(displayName: String): String {
     return "$stem$ext"
 }
 
+internal const val DEFAULT_WEB_CSP =
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; " +
+        "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+
+internal const val AUTH_PAGE_CSP =
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
 /** 大文件的响应长度保持 Long，不经过 Int 转换。 */
-internal fun responseHeaders(code: Int, type: String, length: Long, extra: String = ""): String {
+internal fun responseHeaders(
+    code: Int,
+    type: String,
+    length: Long,
+    extra: String = "",
+    csp: String = DEFAULT_WEB_CSP,
+): String {
     require(length >= 0L)
     val reason = when (code) {
         200 -> "OK"
         201 -> "Created"
         202 -> "Accepted"
         206 -> "Partial Content"
+        303 -> "See Other"
         400 -> "Bad Request"
+        401 -> "Unauthorized"
         404 -> "Not Found"
         409 -> "Conflict"
         411 -> "Length Required"
@@ -131,6 +146,6 @@ internal fun responseHeaders(code: Int, type: String, length: Long, extra: Strin
     return "HTTP/1.1 $code $reason\r\n" +
         "Content-Type: $type\r\nContent-Length: $length\r\n" + extra +
         "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n" +
-        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n" +
+        "Content-Security-Policy: $csp\r\n" +
         "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
 }

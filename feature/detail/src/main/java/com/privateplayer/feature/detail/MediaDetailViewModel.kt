@@ -16,6 +16,8 @@ import com.privateplayer.domain.repository.MediaRepository
 import com.privateplayer.domain.repository.SubtitleStore
 import com.privateplayer.domain.repository.FileTreeEntry
 import com.privateplayer.domain.repository.FileTreeEntryChangedException
+import com.privateplayer.domain.repository.TrashRepository
+import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.usecase.PlaybackStopper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
@@ -62,28 +65,38 @@ data class MediaDetailUiState(
     val showFileInfo: Boolean = false,
     /** 文件操作进行中：禁用更多菜单，避免并发操作同一文件。 */
     val isWorking: Boolean = false,
+    /** 删除成功要求页面退出（回收站保留媒体记录，不能依赖 media 为空判断）。 */
+    val closeRequested: Boolean = false,
+    /** 最近移入回收站的条目，供 5 秒撤销使用。 */
+    val undoTrashId: String? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class MediaDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
-    mediaRepository: MediaRepository,
+    private val mediaRepository: MediaRepository,
     private val fileTreeRepository: FileTreeRepository,
     private val subtitleStore: SubtitleStore,
     private val fileLocator: MediaFileLocator,
     private val playbackStopper: PlaybackStopper,
+    private val trashRepository: TrashRepository,
+    private val settingsRepository: com.privateplayer.domain.repository.SettingsRepository,
     @ApplicationContext private val context: Context,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
-    private val mediaId: Long = savedStateHandle.get<String>(DetailRouteArgs.ARG_MEDIA_ID)?.toLongOrNull() ?: -1L
+    private val selectedMediaId = MutableStateFlow(
+        savedStateHandle.get<String>(DetailRouteArgs.ARG_MEDIA_ID)?.toLongOrNull() ?: -1L,
+    )
 
     private data class Local(
         val message: DetailMessage? = null,
         val showFileInfo: Boolean = false,
         val subtitles: List<SubtitleFile> = emptyList(),
         val isWorking: Boolean = false,
+        val closeRequested: Boolean = false,
+        val undoTrashId: String? = null,
     )
 
     private data class SameDirectorySubtitles(
@@ -101,7 +114,8 @@ class MediaDetailViewModel @Inject constructor(
     private val local = MutableStateFlow(Local())
     private val subtitleMutex = Mutex()
 
-    private val mediaFlow = mediaRepository.observeById(mediaId)
+    private val mediaFlow = selectedMediaId
+        .flatMapLatest { id -> mediaRepository.observeById(id) }
     private val mediaFileSnapshotFlow = mediaFlow
         .map { it?.thumbnailPath to it?.relativePath }
         .distinctUntilChanged()
@@ -122,7 +136,7 @@ class MediaDetailViewModel @Inject constructor(
                 fileTreeRepository.observeChanges()
                     .map {
                         val entry = fileTreeRepository.find(treePath)
-                            ?.takeIf { !it.isDirectory && it.mediaId == mediaId }
+                            ?.takeIf { !it.isDirectory && it.mediaId == selectedMediaId.value }
                         try {
                             val subtitles = fileTreeRepository.matchingSubtitles(treePath).map { path ->
                                 val file = File(path)
@@ -143,6 +157,32 @@ class MediaDetailViewModel @Inject constructor(
 
     init {
         refreshSubtitles()
+        viewModelScope.launch {
+            selectedMediaId.collect { refreshSubtitles() }
+        }
+    }
+
+    /** 双栏详情面板切换当前视频；单页路由由 SavedStateHandle 注入。 */
+    fun selectMedia(mediaId: Long) {
+        if (mediaId > 0L && selectedMediaId.value != mediaId) {
+            selectedMediaId.value = mediaId
+            local.update { it.copy(closeRequested = false, showFileInfo = false) }
+        }
+    }
+
+    fun toggleFavorite() {
+        val media = uiState.value.media ?: return
+        val target = !media.isFavorite
+        if (local.value.isWorking) return
+        local.update { it.copy(isWorking = true) }
+        viewModelScope.launch(ioDispatcher) {
+            val outcome = mediaRepository.setFavorite(media.id, target)
+            val message = when (outcome) {
+                is OperationOutcome.Success -> null
+                is OperationOutcome.Failure -> DetailMessage(R.string.detail_favorite_failed, listOf(outcome.message))
+            }
+            local.update { it.copy(isWorking = false, message = message) }
+        }
     }
 
     val uiState: StateFlow<MediaDetailUiState> = combine(
@@ -165,13 +205,15 @@ class MediaDetailViewModel @Inject constructor(
             messageArgs = localState.message?.args.orEmpty(),
             showFileInfo = localState.showFileInfo,
             isWorking = localState.isWorking,
+            closeRequested = localState.closeRequested,
+            undoTrashId = localState.undoTrashId,
         )
     }
         .flowOn(ioDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MediaDetailUiState())
 
     fun consumeMessage() {
-        local.update { it.copy(message = null) }
+        local.update { it.copy(message = null, undoTrashId = null) }
     }
 
     fun reportPickerUnavailable() {
@@ -203,12 +245,70 @@ class MediaDetailViewModel @Inject constructor(
     }
 
     fun delete(entry: FileTreeEntry) {
-        performFileOperation(
-            failureMessage = DetailMessage(R.string.detail_delete_failed),
-            successMessage = DetailMessage(R.string.detail_deleted),
-        ) {
-            playbackStopper.stopIfAffected(entry.path)
-            fileTreeRepository.delete(entry)
+        if (local.value.isWorking) return
+        local.update { it.copy(isWorking = true) }
+        viewModelScope.launch(ioDispatcher) {
+            val message = try {
+                playbackStopper.stopIfAffected(entry.path)
+                val result = trashRepository.moveToTrash(listOf(entry))
+                val moved = result.succeeded
+                if (moved.isEmpty()) {
+                    if (entry.path in result.changedTargets) {
+                        DetailMessage(R.string.detail_delete_target_changed)
+                    } else {
+                        DetailMessage(R.string.detail_delete_failed)
+                    }
+                } else {
+                    val immediate = settingsRepository.observeSettings().first().storage.trashRetention == TrashRetention.IMMEDIATE
+                    if (immediate) {
+                        moved.forEach { trashRepository.deletePermanently(it.id) }
+                        local.update {
+                            it.copy(
+                                isWorking = false,
+                                message = DetailMessage(R.string.detail_deleted),
+                                closeRequested = true,
+                                undoTrashId = null,
+                            )
+                        }
+                    } else {
+                        local.update {
+                            it.copy(
+                                isWorking = false,
+                                message = DetailMessage(R.string.detail_trashed),
+                                closeRequested = false,
+                                undoTrashId = moved.first().id,
+                            )
+                        }
+                    }
+                    return@launch
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                DetailMessage(R.string.detail_delete_failed)
+            }
+            local.update { it.copy(isWorking = false, message = message) }
+        }
+    }
+
+    /** 撤销条超时或被关闭后退出详情页；成功撤销时页面保留并显示已还原。 */
+    fun finishAfterTrash() {
+        local.update { it.copy(closeRequested = true) }
+    }
+
+    fun restoreTrash(id: String) {
+        viewModelScope.launch {
+            val message = try {
+                when (val outcome = withContext(ioDispatcher) { trashRepository.restore(id) }) {
+                    is OperationOutcome.Success -> DetailMessage(R.string.detail_restored)
+                    is OperationOutcome.Failure -> DetailMessage(R.string.detail_restore_failed, listOf(outcome.message))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                DetailMessage(R.string.detail_restore_failed, listOf(error.message.orEmpty()))
+            }
+            local.update { it.copy(message = message, undoTrashId = null) }
         }
     }
 
@@ -244,16 +344,19 @@ class MediaDetailViewModel @Inject constructor(
     }
 
     private fun refreshSubtitles() {
+        val id = selectedMediaId.value
         viewModelScope.launch(ioDispatcher) {
             subtitleMutex.withLock {
-                val subtitles = subtitleStore.list(mediaId)
+                val subtitles = if (id > 0L) subtitleStore.list(id) else emptyList()
                 local.update { it.copy(subtitles = subtitles) }
             }
         }
     }
 
     fun importSubtitle(uri: String) =
-        changeSubtitles(DetailMessage(R.string.detail_subtitle_added)) { subtitleStore.import(mediaId, uri) }
+        changeSubtitles(DetailMessage(R.string.detail_subtitle_added)) {
+            subtitleStore.import(selectedMediaId.value, uri)
+        }
 
     fun deleteSubtitle(subtitle: SubtitleFile) =
         changeSubtitles(DetailMessage(R.string.detail_subtitle_deleted)) { subtitleStore.delete(subtitle.absolutePath) }
@@ -268,7 +371,7 @@ class MediaDetailViewModel @Inject constructor(
                 } catch (error: Exception) {
                     OperationOutcome.Failure(error.message ?: context.getString(R.string.detail_unknown_error))
                 }
-                val subtitles = subtitleStore.list(mediaId)
+                val subtitles = subtitleStore.list(selectedMediaId.value)
                 local.update { it.copy(subtitles = subtitles, message = outcome.toMessage(success)) }
             }
         }

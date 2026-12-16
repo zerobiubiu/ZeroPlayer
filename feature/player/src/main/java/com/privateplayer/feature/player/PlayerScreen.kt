@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
@@ -21,6 +22,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,15 +79,21 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
@@ -106,9 +114,12 @@ import com.privateplayer.core.design.components.ActionSheet
 import com.privateplayer.core.design.components.ImmersiveSheetWindowEffect
 import com.privateplayer.core.design.components.SheetAction
 import com.privateplayer.core.design.components.SheetActionKind
+import com.privateplayer.core.design.theme.PrivatePlayerTheme
 import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.playback.PlaybackStatus
+import com.privateplayer.domain.model.LeavePlayerAction
+import com.privateplayer.domain.model.PlayerOrientationMode
 import com.privateplayer.domain.model.VideoAspect
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -116,13 +127,24 @@ import kotlinx.coroutines.delay
 
 private enum class DragMode { SEEK, VOLUME, BRIGHTNESS, IGNORED }
 
-/** 沉浸式播放器页面；画面和控制均经播放引擎接口。 */
+/** 沉浸式播放器页面：外层固定暗色主题域，避免浅色应用主题下弹层眩光。 */
 @Composable
 fun PlayerScreen(
     onBack: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
+    PrivatePlayerTheme(darkTheme = true) {
+        PlayerScreenContent(onBack = onBack, viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun PlayerScreenContent(
+    onBack: () -> Unit,
+    viewModel: PlayerViewModel,
+) {
     val state by viewModel.chromeState.collectAsStateWithLifecycle()
+    val currentState = rememberUpdatedState(state)
     val view = LocalView.current
     val context = LocalView.current.context
     val activity = remember(context) { context.findActivity() }
@@ -135,6 +157,7 @@ fun PlayerScreen(
     val seekDeltaFormat = stringResource(R.string.player_seek_delta_format)
     val pickerUnavailableText = stringResource(R.string.player_subtitle_picker_unavailable)
     val sleepPausedText = stringResource(R.string.player_sleep_paused_hint)
+    val aspectLabels = VideoAspect.entries.associateWith { stringResource(it.labelRes) }
 
     var brightness by remember { mutableFloatStateOf(readBrightness(activity)) }
     var volume by remember { mutableIntStateOf(audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0) }
@@ -168,6 +191,11 @@ fun PlayerScreen(
     var sliderScrubbing by remember { mutableStateOf(false) }
     var lockedHintVisible by remember { mutableStateOf(true) }
     var lockedHintRevision by remember { mutableIntStateOf(0) }
+    var manualOrientation by rememberSaveable { mutableStateOf<Int?>(null) }
+    var inPip by remember { mutableStateOf(false) }
+    var guideDismissed by rememberSaveable { mutableStateOf(false) }
+    var muteSnapshot by remember { mutableIntStateOf(-1) }
+    val focusRequester = remember { FocusRequester() }
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             viewModel.importExternalSubtitle(uri.toString()) { message -> showFeedback(message) }
@@ -175,9 +203,11 @@ fun PlayerScreen(
     }
     val anyOverlayOpen = showSubtitleSheet || editingSubtitleAppearance || editingSubtitleDelay ||
         showAudioSheet || showAspectSheet || showMoreSheet || showSleepSheet || showQueueSheet
-    val controlsVisible = state.controlsVisible && !state.locked
+    val showGuide = !guideDismissed && !state.gesturePrefs.playbackGuideSeen &&
+        state.mediaId > 0L && !inPip
+    val controlsVisible = state.controlsVisible && !state.locked && !inPip
     val speedMediaId = state.mediaId
-    val speedControl = remember(viewModel, view, speedMediaId, controlsVisible, LocalConfiguration.current) {
+    val speedControl = remember(viewModel, view, speedMediaId, controlsVisible) {
         PlayerSpeedControlState(
             beginPreview = { viewModel.beginSpeedPreview(surfaceOwner, speedMediaId) },
             hapticsEnabled = { viewModel.uiState.value.gesturePrefs.hapticsEnabled },
@@ -212,6 +242,64 @@ fun PlayerScreen(
         }
     }
     BackHandler { if (speedControl.active) speedControl.dismiss() else closePlayer() }
+
+    val desiredOrientation = manualOrientation ?: orientationFor(
+        state.playbackPrefs.orientationMode,
+        state.mediaInfo?.width,
+        state.mediaInfo?.height,
+    )
+    LaunchedEffect(activity, desiredOrientation) {
+        if (activity != null && activity.requestedOrientation != desiredOrientation) {
+            activity.requestedOrientation = desiredOrientation
+        }
+    }
+    val cycleOrientation = {
+        val landscape = activity?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE
+        manualOrientation = if (landscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+    val pipSupported = remember(context) { supportsPictureInPicture(context) }
+    val enterPip = {
+        val snapshot = currentState.value
+        runCatching {
+            activity?.enterPictureInPictureMode(buildPlayerPipParams(context, snapshot)) == true
+        }.getOrDefault(false)
+    }
+    DisposableEffect(activity, context) {
+        val host = activity as? PlayerVolumeKeyHost
+        host?.setPipModeListener { inPip = it }
+        host?.setPlayerLeaveHintHandler {
+            val snapshot = currentState.value
+            when (snapshot.playbackPrefs.leaveAction) {
+                LeavePlayerAction.PIP -> enterPip()
+                LeavePlayerAction.PAUSE -> {
+                    if (snapshot.playback.status == PlaybackStatus.PLAYING) viewModel.playPause()
+                }
+                LeavePlayerAction.BACKGROUND_AUDIO -> Unit
+            }
+        }
+        onDispose {
+            host?.setPlayerLeaveHintHandler(null)
+            host?.setPipModeListener(null)
+        }
+    }
+    LaunchedEffect(inPip) {
+        if (inPip) {
+            showSubtitleSheet = false
+            editingSubtitleAppearance = false
+            editingSubtitleDelay = false
+            showAudioSheet = false
+            showAspectSheet = false
+            showMoreSheet = false
+            showSleepSheet = false
+            showQueueSheet = false
+            speedControl.dismiss()
+            viewModel.setControlsVisible(false)
+        }
+    }
 
     // 沉浸式：隐藏系统栏 + 允许画面进入缺口；离开页面时恢复亮度、方向、缺口模式与系统栏。
     DisposableEffect(Unit) {
@@ -317,12 +405,20 @@ fun PlayerScreen(
     }
 
     // 播放中 4 秒后自动隐藏控制层；拖动进度条、调速或展开任意面板时暂停倒计时。
-    LaunchedEffect(controlsVisible, state.playback.status, seekActive, sliderScrubbing, speedControl.active, anyOverlayOpen) {
+    LaunchedEffect(
+        controlsVisible,
+        state.playback.status,
+        seekActive,
+        sliderScrubbing,
+        speedControl.active,
+        anyOverlayOpen,
+        showGuide,
+    ) {
         if (controlsVisible && state.playback.status == PlaybackStatus.PLAYING &&
-            !seekActive && !sliderScrubbing && !speedControl.active && !anyOverlayOpen
+            !seekActive && !sliderScrubbing && !speedControl.active && !anyOverlayOpen && !showGuide
         ) {
             delay(4_000)
-            if (!speedControl.active && !sliderScrubbing && !anyOverlayOpen) viewModel.setControlsVisible(false)
+            if (!speedControl.active && !sliderScrubbing && !anyOverlayOpen && !showGuide) viewModel.setControlsVisible(false)
         }
     }
 
@@ -342,6 +438,35 @@ fun PlayerScreen(
             speedControl.dismiss()
             viewModel.setControlsVisible(true)
         }
+    }
+    LaunchedEffect(state.mediaId) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    fun adjustVolumeBy(delta: Int) {
+        val manager = audioManager ?: return
+        val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        maxVolume = max
+        val next = (manager.getStreamVolume(AudioManager.STREAM_MUSIC) + delta).coerceIn(0, max)
+        manager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+        volume = next
+        showFeedback(volumeFormat.format(next * 100 / max))
+    }
+
+    fun toggleMute() {
+        val manager = audioManager ?: return
+        val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        maxVolume = max
+        val current = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val next = if (current > 0) {
+            muteSnapshot = current
+            0
+        } else {
+            (if (muteSnapshot > 0) muteSnapshot else max / 2).coerceIn(0, max)
+        }
+        manager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+        volume = next
+        showFeedback(volumeFormat.format(next * 100 / max))
     }
 
     val handleGesture: (PlayerGesture) -> Unit = { gesture ->
@@ -476,6 +601,72 @@ fun PlayerScreen(
                 }
     }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                val step = state.playbackPrefs.seekStepSeconds
+                when (event.nativeKeyEvent.keyCode) {
+                    KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        viewModel.playPause()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        viewModel.seekBy(-step * 1_000L)
+                        showFeedback(seekDeltaFormat.format("−", step.toString()))
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        viewModel.seekBy(step * 1_000L)
+                        showFeedback(seekDeltaFormat.format("+", step.toString()))
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        adjustVolumeBy(1)
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        adjustVolumeBy(-1)
+                        true
+                    }
+                    KeyEvent.KEYCODE_M -> {
+                        toggleMute()
+                        true
+                    }
+                    KeyEvent.KEYCODE_F -> {
+                        val aspects = VideoAspect.entries
+                        val next = aspects[(state.playback.aspect.ordinal + 1) % aspects.size]
+                        viewModel.setAspect(next)
+                        showFeedback(aspectLabels[next].orEmpty())
+                        true
+                    }
+                    KeyEvent.KEYCODE_ESCAPE -> {
+                        when {
+                            showGuide -> {
+                                guideDismissed = true
+                                viewModel.markPlaybackGuideSeen()
+                            }
+                            showSubtitleSheet -> showSubtitleSheet = false
+                            editingSubtitleAppearance -> editingSubtitleAppearance = false
+                            editingSubtitleDelay -> editingSubtitleDelay = false
+                            showAudioSheet -> showAudioSheet = false
+                            showAspectSheet -> showAspectSheet = false
+                            showMoreSheet -> showMoreSheet = false
+                            showSleepSheet -> showSleepSheet = false
+                            showQueueSheet -> showQueueSheet = false
+                            speedControl.active -> speedControl.dismiss()
+                            else -> closePlayer()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
     PlayerSpeedMenuHost(speedControl, state.playback.speed, feedback = { candidate ->
         val error = state.error
         val fromFan = candidate >= SpeedFanGeometry.Origin
@@ -533,9 +724,13 @@ fun PlayerScreen(
                     PlayerTopBar(
                         title = state.title,
                         onBack = closePlayer,
-                        onRotate = { activity?.toggleOrientation() },
+                        onRotate = cycleOrientation,
                         onOpenSubtitle = { showSubtitleSheet = true },
                         onOpenMore = { showMoreSheet = true },
+                        onEnterPip = if (pipSupported) ({ enterPip(); Unit }) else null,
+                        hasNonDefaultState = state.sleepTimer != SleepTimerState.Off ||
+                            state.playback.aspect != state.playbackPrefs.defaultAspect ||
+                            state.subtitleDelayMs != 0L,
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -544,14 +739,7 @@ fun PlayerScreen(
                         progressFlow = viewModel.progressState,
                         status = state.playback.status,
                         seekStepSeconds = state.playbackPrefs.seekStepSeconds,
-                        onSeekPreview = { fraction ->
-                            val duration = state.playback.durationMs
-                            if (duration > 0) {
-                                seekPreview = null
-                                val target = (fraction * duration).toLong()
-                                showFeedback(if (target == 0L) "00:00" else formatDuration(target))
-                            }
-                        },
+                        onSeekPreview = { seekPreview = null },
                         onSeekCommit = { fraction ->
                             val duration = state.playback.durationMs
                             if (duration > 0) viewModel.seekTo((fraction * duration).toLong())
@@ -562,6 +750,7 @@ fun PlayerScreen(
                         onPlayPause = viewModel::playPause,
                         speedControl = { modifier -> PlayerSpeedButton(state.playback.speed, speedControl, modifier) },
                         onOpenQueue = { showQueueSheet = true },
+                        onLock = viewModel::toggleLock,
                     )
                 }
             }
@@ -603,8 +792,8 @@ fun PlayerScreen(
             )
         }
 
-        if (state.locked) {
-            // 锁屏态捕获单击呼出解锁键，不放行其他手势；按钮避开异形屏安全区。
+        if (state.locked && !inPip) {
+            // 锁屏态捕获单击呼出解锁键，不放行其他手势；解锁浮标位于左下拇指区并避开系统手势边。
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -618,17 +807,25 @@ fun PlayerScreen(
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .align(Alignment.BottomStart)
                         .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Start),
                         )
-                        .padding(16.dp),
+                        .padding(start = Spacing.xl, bottom = Spacing.xl),
                 ) {
                     LockedIndicator(onUnlock = viewModel::toggleLock)
                 }
             }
         }
-
+    }
+    if (showGuide) {
+        GestureGuideOverlay(
+            onDismiss = {
+                guideDismissed = true
+                viewModel.markPlaybackGuideSeen()
+            },
+        )
+    }
     }
 
     if (showAspectSheet) {
@@ -1051,14 +1248,16 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-private fun Activity?.toggleOrientation() {
-    val activity = this ?: return
-    activity.requestedOrientation = if (activity.resources.configuration.orientation ==
-        android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    ) {
-        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-    } else {
-        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+internal fun orientationFor(mode: PlayerOrientationMode, width: Int?, height: Int?): Int = when (mode) {
+    PlayerOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    PlayerOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    PlayerOrientationMode.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    PlayerOrientationMode.AUTO -> when {
+        width != null && height != null && width > 0 && height > 0 && width > height ->
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        width != null && height != null && width > 0 && height > 0 && height > width ->
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
 }
 

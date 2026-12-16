@@ -3,16 +3,25 @@ package com.privateplayer.media
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.request.crossfade
 import coil3.memory.MemoryCache
 import com.privateplayer.core.common.di.ApplicationScope
+import com.privateplayer.data.trash.TrashCleanupWorker
 import com.privateplayer.domain.repository.ImportRepository
+import com.privateplayer.domain.repository.SettingsRepository
+import com.privateplayer.domain.repository.TrashRepository
 import dagger.hilt.android.HiltAndroidApp
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -34,6 +43,12 @@ class PrivatePlayerApplication : Application(), Configuration.Provider, Singleto
     lateinit var importRepository: ImportRepository
 
     @Inject
+    lateinit var trashRepository: TrashRepository
+
+    @Inject
+    lateinit var settingsRepository: SettingsRepository
+
+    @Inject
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
 
@@ -47,6 +62,30 @@ class PrivatePlayerApplication : Application(), Configuration.Provider, Singleto
         super.onCreate()
         applicationScope.launch {
             runCatching { importRepository.reconcilePendingTasks() }
+        }
+        applicationScope.launch {
+            runCatching {
+                val retentionDays = settingsRepository.observeSettings().first().storage.trashRetention.days
+                if (retentionDays == null) {
+                    trashRepository.empty()
+                } else {
+                    trashRepository.purgeExpired(retentionDays)
+                }
+            }
+        }
+        runCatching {
+            val request = PeriodicWorkRequestBuilder<TrashCleanupWorker>(1, TimeUnit.DAYS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiresBatteryNotLow(true)
+                        .build(),
+                )
+                .build()
+            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                TrashCleanupWorker.UNIQUE_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request,
+            )
         }
     }
 

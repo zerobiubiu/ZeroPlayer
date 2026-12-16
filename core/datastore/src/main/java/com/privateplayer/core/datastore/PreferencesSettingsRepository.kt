@@ -10,14 +10,21 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.privateplayer.domain.model.AppLockTimeout
 import com.privateplayer.domain.model.AppSettings
 import com.privateplayer.domain.model.DisplayPreferences
 import com.privateplayer.domain.model.GesturePreferences
 import com.privateplayer.domain.model.HomeSortOption
+import com.privateplayer.domain.model.HomeViewMode
 import com.privateplayer.domain.model.ImportPreferences
+import com.privateplayer.domain.model.LeavePlayerAction
 import com.privateplayer.domain.model.PlaybackPreferences
 import com.privateplayer.domain.model.PlaybackProgressMode
 import com.privateplayer.domain.model.PlaybackSpeedLimits
+import com.privateplayer.domain.model.PlayerOrientationMode
+import com.privateplayer.domain.model.PrivacyPreferences
+import com.privateplayer.domain.model.StoragePreferences
+import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.model.SubtitleBackground
 import com.privateplayer.domain.model.SubtitleFont
 import com.privateplayer.domain.model.SubtitleFontStyle
@@ -41,6 +48,10 @@ import kotlinx.coroutines.flow.map
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "private_player_settings")
 private val playbackDefaults = PlaybackPreferences()
 private val subtitleDefaults = SubtitlePreferences()
+private val privacyDefaults = PrivacyPreferences()
+private val displayDefaults = DisplayPreferences()
+private val gestureDefaults = GesturePreferences()
+private val storageDefaults = StoragePreferences()
 
 /**
  * 基于 Preferences DataStore 的设置仓库。
@@ -69,6 +80,8 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
                     seekStepSeconds = prefs[Keys.SEEK_STEP] ?: 10,
                     longPressSpeed = prefs.playbackSpeed(Keys.LONG_PRESS_SPEED, PlaybackSpeedLimits.MIN_TEMPORARY, playbackDefaults.longPressSpeed),
                     fastSeekEnabled = prefs[Keys.FAST_SEEK] ?: false,
+                    orientationMode = prefs[Keys.ORIENTATION_MODE].toEnum(playbackDefaults.orientationMode),
+                    leaveAction = prefs[Keys.LEAVE_ACTION].toEnum(playbackDefaults.leaveAction),
                 ),
                 subtitle = prefs.subtitlePreferences(),
                 gesture = GesturePreferences(
@@ -77,14 +90,25 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
                     seekGestureEnabled = prefs[Keys.GESTURE_SEEK] ?: true,
                     longPressSpeedEnabled = prefs[Keys.GESTURE_LONG_PRESS_SPEED] ?: true,
                     hapticsEnabled = prefs[Keys.GESTURE_HAPTICS] ?: true,
+                    playbackGuideSeen = prefs[Keys.GESTURE_GUIDE_SEEN] ?: gestureDefaults.playbackGuideSeen,
                 ),
                 display = DisplayPreferences(
-                    themeMode = prefs[Keys.THEME_MODE].toEnum(ThemeMode.SYSTEM),
-                    homeSortOption = prefs[Keys.HOME_SORT_OPTION].toEnum(HomeSortOption.NAME_ASC),
+                    themeMode = prefs[Keys.THEME_MODE].toEnum(displayDefaults.themeMode),
+                    homeSortOption = prefs[Keys.HOME_SORT_OPTION].toEnum(displayDefaults.homeSortOption),
+                    homeViewMode = prefs[Keys.HOME_VIEW_MODE].toEnum(displayDefaults.homeViewMode),
                 ),
                 import = ImportPreferences(
                     generateThumbnails = prefs[Keys.IMPORT_THUMBNAILS] ?: true,
                     duplicateDetection = prefs[Keys.IMPORT_DUPLICATE_DETECTION] ?: true,
+                ),
+                privacy = PrivacyPreferences(
+                    secureScreen = prefs[Keys.PRIVACY_SECURE_SCREEN] ?: privacyDefaults.secureScreen,
+                    appLockEnabled = prefs[Keys.PRIVACY_APP_LOCK] ?: privacyDefaults.appLockEnabled,
+                    appLockTimeout = prefs[Keys.PRIVACY_APP_LOCK_TIMEOUT].toEnum(privacyDefaults.appLockTimeout),
+                    hideNotificationTitle = prefs[Keys.PRIVACY_HIDE_NOTIFICATION_TITLE] ?: privacyDefaults.hideNotificationTitle,
+                ),
+                storage = StoragePreferences(
+                    trashRetention = prefs[Keys.STORAGE_TRASH_RETENTION].toEnum(storageDefaults.trashRetention),
                 ),
             )
         }
@@ -233,6 +257,42 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         store.edit { it[Keys.IMPORT_DUPLICATE_DETECTION] = enabled }
     }
 
+    override suspend fun setHomeViewMode(mode: HomeViewMode) {
+        store.edit { it[Keys.HOME_VIEW_MODE] = mode.name }
+    }
+
+    override suspend fun setPlayerOrientationMode(mode: PlayerOrientationMode) {
+        store.edit { it[Keys.ORIENTATION_MODE] = mode.name }
+    }
+
+    override suspend fun setLeavePlayerAction(action: LeavePlayerAction) {
+        store.edit { it[Keys.LEAVE_ACTION] = action.name }
+    }
+
+    override suspend fun setSecureScreen(enabled: Boolean) {
+        store.edit { it[Keys.PRIVACY_SECURE_SCREEN] = enabled }
+    }
+
+    override suspend fun setAppLockEnabled(enabled: Boolean) {
+        store.edit { it[Keys.PRIVACY_APP_LOCK] = enabled }
+    }
+
+    override suspend fun setAppLockTimeout(timeout: AppLockTimeout) {
+        store.edit { it[Keys.PRIVACY_APP_LOCK_TIMEOUT] = timeout.name }
+    }
+
+    override suspend fun setHideNotificationTitle(enabled: Boolean) {
+        store.edit { it[Keys.PRIVACY_HIDE_NOTIFICATION_TITLE] = enabled }
+    }
+
+    override suspend fun setTrashRetention(retention: TrashRetention) {
+        store.edit { it[Keys.STORAGE_TRASH_RETENTION] = retention.name }
+    }
+
+    override suspend fun setPlaybackGuideSeen(seen: Boolean) {
+        store.edit { it[Keys.GESTURE_GUIDE_SEEN] = seen }
+    }
+
     private inline fun <reified T : Enum<T>> String?.toEnum(default: T): T {
         if (this == null) return default
         return enumEntries<T>().firstOrNull { it.name == this } ?: default
@@ -241,6 +301,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val HOME_SORT_OPTION = stringPreferencesKey("home_sort_option")
+        val HOME_VIEW_MODE = stringPreferencesKey("home_view_mode")
 
         val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
         val REMEMBER_PROGRESS = booleanPreferencesKey("remember_progress")
@@ -250,6 +311,8 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         val SEEK_STEP = intPreferencesKey("seek_step_seconds")
         val LONG_PRESS_SPEED = floatPreferencesKey("long_press_speed")
         val FAST_SEEK = booleanPreferencesKey("fast_seek_enabled")
+        val ORIENTATION_MODE = stringPreferencesKey("player_orientation_mode")
+        val LEAVE_ACTION = stringPreferencesKey("leave_player_action")
 
         val SUBTITLE_FONT_SCALE = floatPreferencesKey("subtitle_font_scale")
         val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
@@ -265,9 +328,17 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         val GESTURE_SEEK = booleanPreferencesKey("gesture_seek")
         val GESTURE_LONG_PRESS_SPEED = booleanPreferencesKey("gesture_long_press_speed")
         val GESTURE_HAPTICS = booleanPreferencesKey("gesture_haptics")
+        val GESTURE_GUIDE_SEEN = booleanPreferencesKey("playback_guide_seen")
 
         val IMPORT_THUMBNAILS = booleanPreferencesKey("import_generate_thumbnails")
         val IMPORT_DUPLICATE_DETECTION = booleanPreferencesKey("import_duplicate_detection")
+
+        val PRIVACY_SECURE_SCREEN = booleanPreferencesKey("privacy_secure_screen")
+        val PRIVACY_APP_LOCK = booleanPreferencesKey("privacy_app_lock")
+        val PRIVACY_APP_LOCK_TIMEOUT = stringPreferencesKey("privacy_app_lock_timeout")
+        val PRIVACY_HIDE_NOTIFICATION_TITLE = booleanPreferencesKey("privacy_hide_notification_title")
+
+        val STORAGE_TRASH_RETENTION = stringPreferencesKey("storage_trash_retention")
     }
 }
 

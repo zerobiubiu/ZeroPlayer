@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.HorizontalDivider
@@ -58,17 +59,23 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatBytes
 import com.privateplayer.core.design.components.AppTopBar
+import com.privateplayer.core.design.components.ConfirmDialog
 import com.privateplayer.core.design.components.InfoRow
+import com.privateplayer.core.design.components.InlineMessage
 import com.privateplayer.core.design.components.SettingSection
 import com.privateplayer.core.design.components.SettingsDropdownRow
 import com.privateplayer.core.design.components.SubtitleAppearanceActions
 import com.privateplayer.core.design.components.SubtitleAppearanceControls
 import com.privateplayer.core.design.components.SwitchRow
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.domain.model.AppLockTimeout
+import com.privateplayer.domain.model.LeavePlayerAction
 import com.privateplayer.domain.model.PlaybackProgressMode
 import com.privateplayer.domain.model.PlaybackSpeedLimits
+import com.privateplayer.domain.model.PlayerOrientationMode
 import com.privateplayer.core.design.R as DesignR
 import com.privateplayer.domain.model.ThemeMode
+import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.model.VideoAspect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -86,6 +93,7 @@ enum class SettingsSection(
     IMPORT("import", R.string.settings_section_import, Icons.Outlined.FileDownload),
     STORAGE("storage", R.string.settings_section_storage, Icons.Outlined.Storage),
     APPEARANCE("appearance", R.string.settings_section_appearance, Icons.Outlined.Palette),
+    PRIVACY("privacy", R.string.settings_section_privacy, Icons.Outlined.Security),
     ABOUT("about", R.string.settings_section_about, Icons.Outlined.Info),
     ;
 
@@ -93,7 +101,7 @@ enum class SettingsSection(
         internal val groups = listOf(
             R.string.settings_group_watch to listOf(PLAYBACK, SUBTITLE, GESTURE),
             R.string.settings_group_files to listOf(IMPORT, STORAGE),
-            R.string.settings_group_app to listOf(APPEARANCE, ABOUT),
+            R.string.settings_group_app to listOf(APPEARANCE, PRIVACY, ABOUT),
         )
 
         fun fromId(id: String?): SettingsSection? = when (id) {
@@ -191,6 +199,8 @@ fun SettingsSectionScreen(
     section: SettingsSection,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    showBack: Boolean = true,
+    onOpenTrash: (() -> Unit)? = null,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -210,7 +220,7 @@ fun SettingsSectionScreen(
         topBar = {
             AppTopBar(
                 title = stringResource(section.titleRes),
-                onBack = onBack,
+                onBack = if (showBack) onBack else null,
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -234,8 +244,9 @@ fun SettingsSectionScreen(
                     SettingsSection.SUBTITLE -> SubtitleSettings(state, viewModel)
                     SettingsSection.GESTURE -> GestureSettings(state, viewModel)
                     SettingsSection.APPEARANCE -> DisplaySettings(state, viewModel)
+                    SettingsSection.PRIVACY -> SecuritySettings(state, viewModel)
                     SettingsSection.IMPORT -> ImportSettings(state, viewModel)
-                    SettingsSection.STORAGE -> StorageSettings(state, viewModel)
+                    SettingsSection.STORAGE -> StorageSettings(state, viewModel, onOpenTrash)
                     SettingsSection.ABOUT -> AboutSettings(state)
                 }
             }
@@ -288,6 +299,24 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
             )
         }
     }
+    SettingSection(title = stringResource(R.string.settings_playback_interaction)) {
+        Column {
+            SettingsDropdownRow(
+                title = stringResource(R.string.settings_player_orientation),
+                value = playback.orientationMode,
+                options = PlayerOrientationMode.entries,
+                labelRes = PlayerOrientationMode::labelRes,
+                onSelect = viewModel::setPlayerOrientationMode,
+            )
+            SettingsDropdownRow(
+                title = stringResource(R.string.settings_leave_player_action),
+                value = playback.leaveAction,
+                options = LeavePlayerAction.entries,
+                labelRes = LeavePlayerAction::labelRes,
+                onSelect = viewModel::setLeavePlayerAction,
+            )
+        }
+    }
 }
 
 @Composable
@@ -326,6 +355,7 @@ private fun SubtitleSettings(state: SettingsUiState, viewModel: SettingsViewMode
 private fun GestureSettings(state: SettingsUiState, viewModel: SettingsViewModel) {
     val gesture = state.settings.gesture
     val playback = state.settings.playback
+    var showGuide by remember { mutableStateOf(false) }
     SettingSection(title = stringResource(R.string.settings_gesture_double_tap)) {
             NumericSettingRow(
                 title = stringResource(R.string.settings_seek_step),
@@ -388,17 +418,96 @@ private fun GestureSettings(state: SettingsUiState, viewModel: SettingsViewModel
             )
         }
     }
+    SettingSection(title = stringResource(R.string.settings_gesture_guide_title)) {
+        TextButton(
+            onClick = { showGuide = true },
+            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.xs),
+        ) { Text(stringResource(R.string.settings_gesture_guide_view)) }
+    }
+    if (showGuide) {
+        AlertDialog(
+            onDismissRequest = { showGuide = false },
+            title = { Text(stringResource(R.string.settings_gesture_guide_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    listOf(
+                        R.string.settings_gesture_guide_brightness,
+                        R.string.settings_gesture_guide_volume,
+                        R.string.settings_gesture_guide_seek,
+                        R.string.settings_gesture_guide_speed,
+                    ).forEach { line ->
+                        Text(stringResource(line), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showGuide = false }) {
+                    Text(stringResource(DesignR.string.design_close))
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun DisplaySettings(state: SettingsUiState, viewModel: SettingsViewModel) {
-    SettingsDropdownRow(
-        title = stringResource(R.string.settings_theme_mode),
-        value = state.settings.display.themeMode,
-        options = ThemeMode.entries,
-        labelRes = ThemeMode::labelRes,
-        onSelect = viewModel::setTheme,
-    )
+    SettingSection(title = stringResource(R.string.settings_section_appearance)) {
+        SettingsDropdownRow(
+            title = stringResource(R.string.settings_theme_mode),
+            value = state.settings.display.themeMode,
+            options = ThemeMode.entries,
+            labelRes = ThemeMode::labelRes,
+            onSelect = viewModel::setTheme,
+        )
+    }
+}
+
+@Composable
+private fun SecuritySettings(state: SettingsUiState, viewModel: SettingsViewModel) {
+    val privacy = state.settings.privacy
+    SettingSection(title = stringResource(R.string.settings_privacy_screen_title)) {
+        Column {
+            SwitchRow(
+                title = stringResource(R.string.settings_privacy_secure_screen),
+                description = stringResource(R.string.settings_privacy_secure_screen_desc),
+                checked = privacy.secureScreen,
+                onCheckedChange = viewModel::setSecureScreen,
+            )
+            if (!privacy.secureScreen) {
+                InlineMessage(
+                    text = stringResource(R.string.settings_privacy_secure_prompt),
+                    actionLabel = stringResource(R.string.settings_privacy_secure_enable),
+                    onAction = { viewModel.setSecureScreen(true) },
+                    modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                )
+            }
+        }
+    }
+    SettingSection(title = stringResource(R.string.settings_privacy_lock_title)) {
+        Column {
+            SwitchRow(
+                title = stringResource(R.string.settings_privacy_app_lock),
+                description = stringResource(R.string.settings_privacy_app_lock_desc),
+                checked = privacy.appLockEnabled,
+                onCheckedChange = viewModel::setAppLockEnabled,
+            )
+            SettingsDropdownRow(
+                title = stringResource(R.string.settings_privacy_lock_timeout),
+                value = privacy.appLockTimeout,
+                options = AppLockTimeout.entries,
+                labelRes = AppLockTimeout::labelRes,
+                onSelect = viewModel::setAppLockTimeout,
+            )
+        }
+    }
+    SettingSection(title = stringResource(R.string.settings_privacy_notification_title)) {
+        SwitchRow(
+            title = stringResource(R.string.settings_privacy_hide_title),
+            description = stringResource(R.string.settings_privacy_hide_title_desc),
+            checked = privacy.hideNotificationTitle,
+            onCheckedChange = viewModel::setHideNotificationTitle,
+        )
+    }
 }
 
 @Composable
@@ -423,7 +532,12 @@ private fun ImportSettings(state: SettingsUiState, viewModel: SettingsViewModel)
 }
 
 @Composable
-private fun StorageSettings(state: SettingsUiState, viewModel: SettingsViewModel) {
+private fun StorageSettings(
+    state: SettingsUiState,
+    viewModel: SettingsViewModel,
+    onOpenTrash: (() -> Unit)?,
+) {
+    var confirmClearPlayback by remember { mutableStateOf(false) }
     SettingSection(title = stringResource(R.string.settings_storage_management)) {
         Column(modifier = Modifier.padding(vertical = Spacing.sm)) {
             InfoRow(
@@ -437,20 +551,50 @@ private fun StorageSettings(state: SettingsUiState, viewModel: SettingsViewModel
                 color = MaterialTheme.colorScheme.outlineVariant,
                 modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
             )
+            SettingsDropdownRow(
+                title = stringResource(R.string.settings_trash_retention),
+                value = state.settings.storage.trashRetention,
+                options = TrashRetention.entries,
+                labelRes = TrashRetention::labelRes,
+                onSelect = viewModel::setTrashRetention,
+            )
+            InfoRow(
+                stringResource(R.string.settings_storage_trash),
+                stringResource(R.string.settings_storage_trash_usage_format, state.trashCount, formatBytes(state.trashBytes)),
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                 modifier = Modifier.padding(horizontal = Spacing.lg),
             ) {
+                OutlinedButton(onClick = { onOpenTrash?.invoke() }, enabled = onOpenTrash != null) {
+                    Text(stringResource(R.string.settings_manage_trash))
+                }
                 OutlinedButton(onClick = viewModel::clearThumbnailCache) {
                     Text(stringResource(R.string.settings_clear_thumbnails))
                 }
                 OutlinedButton(onClick = viewModel::clearTemporaryFiles) {
                     Text(stringResource(R.string.settings_clear_temp))
                 }
+                OutlinedButton(onClick = { confirmClearPlayback = true }) {
+                    Text(stringResource(R.string.settings_clear_playback_history))
+                }
             }
             SettingsNote(stringResource(R.string.settings_clear_note))
         }
+    }
+    if (confirmClearPlayback) {
+        ConfirmDialog(
+            title = stringResource(R.string.settings_clear_playback_title),
+            message = stringResource(R.string.settings_clear_playback_message),
+            confirmLabel = stringResource(R.string.settings_clear_playback_confirm),
+            destructive = true,
+            onConfirm = {
+                confirmClearPlayback = false
+                viewModel.clearPlaybackProgress()
+            },
+            onDismiss = { confirmClearPlayback = false },
+        )
     }
 }
 
@@ -534,6 +678,15 @@ private fun sectionDetail(section: SettingsSection, state: SettingsUiState): Str
         stringResource(if (state.settings.gesture.hapticsEnabled) R.string.settings_detail_haptics_on else R.string.settings_detail_haptics_off),
     ).joinToString(" · ")
     SettingsSection.APPEARANCE -> stringResource(state.settings.display.themeMode.labelRes)
+    SettingsSection.PRIVACY -> {
+        val privacy = state.settings.privacy
+        val enabled = buildList {
+            if (privacy.secureScreen) add(stringResource(R.string.settings_privacy_secure_screen))
+            if (privacy.appLockEnabled) add(stringResource(R.string.settings_privacy_app_lock))
+            if (privacy.hideNotificationTitle) add(stringResource(R.string.settings_privacy_hide_title))
+        }
+        if (enabled.isEmpty()) stringResource(R.string.settings_privacy_off) else enabled.joinToString(" · ")
+    }
     SettingsSection.IMPORT -> null
     SettingsSection.STORAGE -> stringResource(
         R.string.settings_detail_video_usage_format, state.usage.mediaCount, formatBytes(state.usage.mediaBytes),

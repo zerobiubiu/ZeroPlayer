@@ -4,7 +4,7 @@
 
 ## 一、文档索引
 
-版本变更：[CHANGELOG.md](CHANGELOG.md)。
+版本变更：[CHANGELOG.md](CHANGELOG.md)。当前版本：**1.6.2**（`versionCode = 10602`）。
 
 ### architecture/（现状文档，随系统演进更新）
 
@@ -76,6 +76,9 @@
 | [0042](changes/0042-cinema-prism-launcher-icon.md) | 启动图标更换为「分光棱镜」原生矢量，支持浅色冷月瓷底与夜间黑曜暗底及单色主题层 |
 | [0043](changes/0043-comprehensive-player-optimization.md) | 1.5.0 全链路优化：播放内核与 Media3、倍速剩余时间、增强外部字幕与实时调节、定时关闭、首页排序/搜索/进度百分比、存储与 Wi-Fi 优化、R8 裁剪及 KSP 2.3.14 升级 |
 | [0044](changes/0044-wifi-web-ui-redesign.md) | 1.5.1 Wi-Fi 导入 Web UI 重设计：分光棱镜品牌、深浅手动主题、文件类型图标、搜索与排序、浮动管理菜单、全窗口拖放、上传速率与可用空间展示 |
+| [0045](changes/0045-modern-design-optimization.md) | 1.6.0 整体与 UI/UX 现代化：暗色播放域与播放操控、首页续播/双视图/底部操作栏/全局搜索、回收站与撤销、隐私与安全、Wi-Fi 二维码与访问口令、自适应双栏与共享轴转场 |
+| [0046](changes/0046-remove-home-continue-watching.md) | 1.6.1 移除首页顶部「继续观看」条带及相关数据接口，直接展示当前目录列表 |
+| [0047](changes/0047-landscape-player-fullscreen.md) | 1.6.2 横屏/非 Compact 宽度下播放页隐藏左侧导航轨，视频铺满窗口 |
 
 ### troubleshooting/（长期可复现的问题）
 
@@ -95,6 +98,13 @@
 | [ui-ux-audit/README.md](ui-ux-audit/README.md) | 审计报告入口（41 项问题、11 页面、设计系统） |
 | [ui-ux-audit/implementation/final-regression-report.md](ui-ux-audit/implementation/final-regression-report.md) | 阶段 4 完整回归与交付报告（41 项处置、门禁、残余风险） |
 | [ui-ux-audit/implementation/execution-log.md](ui-ux-audit/implementation/execution-log.md) | 各阶段实施记录（0～4） |
+
+### design-optimization/（整体与 UI/UX 设计优化方案：v1.6.0 已执行）
+
+| 文档 | 内容 |
+|---|---|
+| [design-optimization/README.md](design-optimization/README.md) | 设计优化专题目录入口与关联基线 |
+| [design-optimization/overall-design-proposal.md](design-optimization/overall-design-proposal.md) | 现代化标准本地视频播放器整体与 UI/UX 设计优化方案（Material Design 3 × Apple HIG）；v1.6.1 起首页不显示继续观看，v1.6.2 起播放页横屏隐藏导航轨并铺满画面 |
 
 ## 二、文档规范
 

@@ -2,6 +2,7 @@ package com.privateplayer.media
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.privateplayer.domain.model.PrivacyPreferences
 import com.privateplayer.domain.model.ThemeMode
 import com.privateplayer.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,4 +23,10 @@ class AppViewModel @Inject constructor(
         .map { it.display.themeMode }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
+
+    /** 首次发出前为 null，应用锁据此避免冷启动闪露一帧内容。 */
+    val privacy: StateFlow<PrivacyPreferences?> = settingsRepository.observeSettings()
+        .map { it.privacy }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 }

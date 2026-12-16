@@ -91,6 +91,7 @@ fun moveNoOverwrite(source: File, target: File) {
  * files/
  *   media/          正式文件，绝不放缓存
  *   subtitles/      外挂字幕，按媒体 id 分目录
+ *   .trash/         回收站条目（files/.trash/<trashId>/payload）
  *   backups/        文件树操作日志及删除暂存
  *   import-staging/ 系统导入暂存
  *   web-uploads/    网页上传暂存
@@ -113,6 +114,7 @@ class PrivateStorage @Inject constructor(
 
     val mediaRoot: File = File(filesRoot, MEDIA_DIR)
     val subtitlesRoot: File = File(filesRoot, SUBTITLES_DIR)
+    val trashRoot: File = File(filesRoot, TRASH_DIR)
     val backupsRoot: File = File(filesRoot, BACKUPS_DIR)
     val thumbnailsRoot: File = File(cacheRoot, THUMBNAILS_DIR)
     val temporaryRoot: File = File(cacheRoot, TEMPORARY_DIR)
@@ -127,8 +129,15 @@ class PrivateStorage @Inject constructor(
 
     /** 幂等创建目录；返回是否全部就绪。 */
     fun ensureLayout(): Boolean {
-        val dirs = listOf(mediaRoot, subtitlesRoot, backupsRoot, thumbnailsRoot, temporaryRoot)
+        val dirs = listOf(mediaRoot, subtitlesRoot, trashRoot, backupsRoot, thumbnailsRoot, temporaryRoot)
         return dirs.all { it.isDirectory || it.mkdirs() }
+    }
+
+    /** 回收站根目录不允许是符号链接；调用方需持有文件树锁。 */
+    fun ensureTrashRoot(): File {
+        require(!Files.isSymbolicLink(trashRoot.toPath())) { "回收站目录不能是符号链接" }
+        if (!trashRoot.isDirectory && !trashRoot.mkdirs()) throw IOException("无法创建回收站目录")
+        return trashRoot
     }
 
     // ---------------------------------------------------------------- 相对路径
@@ -385,6 +394,7 @@ class PrivateStorage @Inject constructor(
     companion object {
         const val MEDIA_DIR = "media"
         const val SUBTITLES_DIR = "subtitles"
+        const val TRASH_DIR = ".trash"
         const val BACKUPS_DIR = "backups"
         const val THUMBNAILS_DIR = "thumbnails"
         const val TEMPORARY_DIR = "temporary"

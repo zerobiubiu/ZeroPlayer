@@ -528,6 +528,9 @@ class PlaybackCoordinator @Inject constructor(
     fun toggleControls() { active?.session?.toggleControls() }
     fun setControlsVisible(visible: Boolean) { active?.session?.setControlsVisible(visible) }
     fun toggleLock() { active?.session?.toggleLock() }
+    fun markPlaybackGuideSeen() {
+        applicationScope.launch(ioDispatcher) { runCatching { settingsRepository.setPlaybackGuideSeen(true) } }
+    }
     fun setPlayMode(mode: PlayMode) { active?.session?.setPlayMode(mode) }
     fun playNext() { active?.session?.playNext() }
     fun playPrevious() { active?.session?.playPrevious() }

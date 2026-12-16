@@ -52,8 +52,9 @@ internal fun importViewModelForTest(
     settings,
     object : WebUploadController {
         override val state: StateFlow<WebUploadState> = webState
-        override fun start(directory: String) = onStart(directory)
+        override fun start(directory: String, requirePin: Boolean) = onStart(directory)
         override fun stop() = onStop()
     },
+    TestTrashRepository(),
     Dispatchers.IO,
 )

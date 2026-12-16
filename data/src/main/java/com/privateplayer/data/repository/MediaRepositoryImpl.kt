@@ -40,9 +40,6 @@ class MediaRepositoryImpl @Inject constructor(
     override fun observeRecentlyAdded(limit: Int): Flow<List<Media>> =
         decorate(mediaDao.observeRecentlyAdded(limit))
 
-    override fun observeContinueWatching(limit: Int): Flow<List<Media>> =
-        decorate(mediaDao.observeContinueWatching(limit))
-
     override fun observeFavorites(limit: Int): Flow<List<Media>> =
         decorate(mediaDao.observeFavorites(limit))
 
@@ -148,6 +145,18 @@ class MediaRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun clearAllPlaybackProgress(): OperationOutcome = withContext(ioDispatcher) {
+        try {
+            mediaDao.clearAllPlaybackProgress(System.currentTimeMillis())
+            mediaDao.clearPlaybackHistory()
+            OperationOutcome.Success
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            OperationOutcome.Failure(error.message ?: "无法清除播放记录")
+        }
+    }
+
     override suspend fun recordPlayback(
         mediaId: Long,
         positionMs: Long,
@@ -176,6 +185,7 @@ class MediaRepositoryImpl @Inject constructor(
     private fun buildQuery(query: LibraryQuery): SupportSQLiteQuery {
         val where = mutableListOf<String>()
         val args = mutableListOf<Any>()
+        where += "relativePath NOT LIKE '.trash/%'"
 
         if (query.search.isNotBlank()) {
             where += "(displayName LIKE ? OR fileName LIKE ?)"

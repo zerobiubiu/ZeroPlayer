@@ -118,7 +118,7 @@ class FileMenuAndDetailActionsInstrumentedTest {
         val video = File(directory, "影片.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val other = File(directory, "清单.txt").apply { writeText("清单") }
         val tree = DetailActionFileTreeRepository(video, 1L)
-        val viewModel = HomeViewModel(tree, PreferencesSettingsRepository(context), NoOpPlaybackStopper, Dispatchers.IO)
+        val viewModel = homeViewModelForTest(tree, PreferencesSettingsRepository(context))
         val details = AtomicReference<Long?>()
         try {
             compose.setContent {
@@ -186,7 +186,7 @@ class FileMenuAndDetailActionsInstrumentedTest {
         val original = File(dir, "原名.txt").apply { writeText("保留内容") }
         val renamed = File(dir, "新名.txt")
         val tree = DetailActionFileTreeRepository(original, 1L)
-        val model = HomeViewModel(tree, PreferencesSettingsRepository(context.applicationContext), NoOpPlaybackStopper, Dispatchers.IO)
+        val model = homeViewModelForTest(tree, PreferencesSettingsRepository(context.applicationContext))
         val exported = AtomicReference<Pair<String, String>?>()
         val shared = AtomicReference<String?>()
         try {
@@ -221,7 +221,7 @@ class FileMenuAndDetailActionsInstrumentedTest {
         val file = File(dir, "原件.txt").apply { writeText("初始") }
         val other = File(dir, "同批.txt").apply { writeText("可删除") }
         val tree = DetailActionFileTreeRepository(file, 1L)
-        val model = HomeViewModel(tree, PreferencesSettingsRepository(context.applicationContext), NoOpPlaybackStopper, Dispatchers.IO)
+        val model = homeViewModelForTest(tree, PreferencesSettingsRepository(context.applicationContext))
         fun replace(body: String) {
             val replacement = File.createTempFile("replace", null, dir).apply { writeText(body) }
             java.nio.file.Files.move(replacement.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
@@ -313,13 +313,29 @@ class FileMenuAndDetailActionsInstrumentedTest {
             LocalSubtitleStore(storage, SafDocuments(context)),
             StorageMediaFileLocator(storage),
             NoOpPlaybackStopper,
+            TestTrashRepository(),
+            PreferencesSettingsRepository(context),
             context,
             Dispatchers.IO,
         )
         return DetailFixture(storage, video, media, tree, viewModel)
     }
 
-    private data class DetailFixture(
+    private fun homeViewModelForTest(
+    tree: FileTreeRepository,
+    settings: PreferencesSettingsRepository,
+) = HomeViewModel(
+    fileTreeRepository = tree,
+    mediaRepository = TestMediaRepository(),
+    trashRepository = TestTrashRepository(),
+    mediaFileLocator = TestMediaFileLocator,
+    settingsRepository = settings,
+    playbackStopper = NoOpPlaybackStopper,
+    savedStateHandle = androidx.lifecycle.SavedStateHandle(),
+    ioDispatcher = Dispatchers.IO,
+)
+
+private data class DetailFixture(
         val storage: PrivateStorage,
         val video: File,
         val media: Media,
@@ -593,7 +609,6 @@ private class MutableMediaRepository(initial: Media) : MediaRepository {
 
     override fun observeById(id: Long): Flow<Media?> = media.map { it?.takeIf { m -> m.id == id } }
     override fun observeRecentlyAdded(limit: Int): Flow<List<Media>> = error("详情页不应调用")
-    override fun observeContinueWatching(limit: Int): Flow<List<Media>> = error("详情页不应调用")
     override fun observeFavorites(limit: Int): Flow<List<Media>> = error("详情页不应调用")
     override fun observeRecentlyPlayed(limit: Int): Flow<List<Media>> = error("详情页不应调用")
     override fun observeLibrary(query: LibraryQuery): Flow<List<Media>> = error("详情页不应调用")

@@ -4,14 +4,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.privateplayer.core.design.theme.Obsidian
+import com.privateplayer.core.design.theme.PrismAmber
+import com.privateplayer.core.design.theme.PrismIndigo
 import com.privateplayer.core.design.theme.Spacing
 
 /**
  * 播放器覆盖层 Token（F-34）：色板与关键尺寸的单一来源。
  *
  * 播放器保持独立深色媒体语境（不跟随应用明暗主题），但色板与间距集中定义、
- * 间距复用应用 [Spacing] 刻度，避免散落硬编码。强调色为媒体控制专用蓝，
- * 与应用内容主色（紫）区分，规则见设计系统文档。
+ * 间距复用应用 [Spacing] 刻度。强调色统一为分光棱镜靛紫，睡眠定时等非默认状态
+ * 使用影院琥珀金点缀。
  */
 object PlayerTokens {
     /** 主文本：纯白。 */
@@ -20,8 +23,17 @@ object PlayerTokens {
     /** 次级文本：72% 白。 */
     val TextSecondary: Color = Color.White.copy(alpha = 0.72f)
 
-    /** 媒体控制强调色（进度条激活轨道等），非应用内容主色。 */
-    val Accent: Color = Color(0xFF4A84FF)
+    /** 主控强调色（进度条激活轨道等）：分光棱镜靛紫。 */
+    val Accent: Color = PrismIndigo
+
+    /** 非默认状态提示点缀：影院琥珀金。 */
+    val Warning: Color = PrismAmber
+
+    /** 锁屏提示底色：黑曜石 72%。 */
+    val LockScrim: Color = Obsidian.copy(alpha = 0.72f)
+
+    /** 锁屏提示描边：16% 白。 */
+    val LockBorder: Color = Color.White.copy(alpha = 0.16f)
 
     /** 覆盖层背景黑。 */
     val Scrim: Color = Color.Black
@@ -55,4 +67,6 @@ object PlayerTokens {
     val GapSmall: Dp = Spacing.sm
     val GapMedium: Dp = Spacing.md
     val GapLarge: Dp = Spacing.lg
+    val BottomBarHorizontal: Dp = 20.dp
+    val BottomBarTop: Dp = 28.dp
 }

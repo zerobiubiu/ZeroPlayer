@@ -36,6 +36,11 @@
     <string name="app_import_creating">正在创建导入任务…</string>
     <string name="app_import_empty">暂无导入任务</string>
     <string name="app_import_close">关闭</string>
+    <string name="app_import_filter_all">全部</string>
+    <string name="app_import_filter_failed">仅失败</string>
+    <string name="app_import_retry_all_failed">重试全部失败项</string>
+    <string name="app_import_space_trash_hint">存储空间不足，可先清空回收站释放空间。</string>
+    <string name="app_import_clear_trash">清空回收站释放 %1$s</string>
     <string name="app_task_queued">等待导入</string>
     <string name="app_task_running">正在复制：%1$s</string>
     <string name="app_task_committing">正在校验并保存</string>
@@ -73,4 +78,11 @@
     <string name="app_service_unknown_error">未知错误</string>
     <string name="app_service_component_unavailable">组件不可用</string>
     <string name="app_service_create_failed">系统未能创建播放服务</string>
+    <string name="app_notification_private_title">正在播放视频</string>
+    <string name="app_lock_title">应用已锁定</string>
+    <string name="app_lock_subtitle">验证身份后继续使用 ZeroPlayer</string>
+    <string name="app_lock_message">使用系统生物识别或锁屏密码解锁，后台播放不受影响。</string>
+    <string name="app_lock_unlock">解锁</string>
+    <string name="app_lock_unavailable">当前设备未启用锁屏验证，无法解锁。</string>
+    <string name="app_detail_empty_title">选择视频查看详情</string>
 </resources>

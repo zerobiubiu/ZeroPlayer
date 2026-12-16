@@ -11,6 +11,7 @@
     <string name="settings_section_subtitle">字幕</string>
     <string name="settings_section_gesture">手势与控制</string>
     <string name="settings_section_appearance">外观</string>
+    <string name="settings_section_privacy">隐私与安全</string>
     <string name="settings_section_import">文件导入</string>
     <string name="settings_section_storage">存储与清理</string>
     <string name="settings_section_about">关于</string>
@@ -37,6 +38,9 @@
     <string name="settings_long_press_speed">目标倍速</string>
     <string name="settings_range_speed">%1$s～%2$d 倍</string>
     <string name="settings_range_seconds_5_60">5～60 的整数秒</string>
+    <string name="settings_playback_interaction">播放交互</string>
+    <string name="settings_player_orientation">屏幕方向</string>
+    <string name="settings_leave_player_action">离开播放页</string>
 
     <!-- 字幕 -->
     <string name="settings_subtitle_style">字幕样式</string>
@@ -57,9 +61,31 @@
     <string name="settings_gesture_seek_desc">快滑大幅跳转，慢滑逐秒调整。</string>
     <string name="settings_gesture_long_press">启用临时倍速</string>
     <string name="settings_gesture_haptics">进度与倍速震动</string>
+    <string name="settings_gesture_guide_title">手势提示</string>
+    <string name="settings_gesture_guide_view">查看手势说明</string>
+    <string name="settings_gesture_guide_brightness">左侧上下滑：调节亮度</string>
+    <string name="settings_gesture_guide_volume">右侧上下滑：调节音量</string>
+    <string name="settings_gesture_guide_seek">左右滑动：调节进度</string>
+    <string name="settings_gesture_guide_speed">按住左下倍速键滑选：实时试播</string>
 
     <!-- 显示 -->
     <string name="settings_theme_mode">主题模式</string>
+
+    <!-- 隐私与安全 -->
+    <string name="settings_privacy_off">未开启</string>
+    <string name="settings_privacy_screen_title">防窥</string>
+    <string name="settings_privacy_secure_screen">禁止截屏与隐藏后台预览</string>
+    <string name="settings_privacy_secure_screen_desc">系统截屏、录屏及最近任务缩略图将无法显示画面。</string>
+    <string name="settings_privacy_secure_prompt">开启后，切到最近任务时不会预览视频画面与私密文件名。</string>
+    <string name="settings_privacy_secure_enable">开启防窥</string>
+    <string name="settings_privacy_lock_title">应用锁</string>
+    <string name="settings_privacy_app_lock">生物识别或设备锁</string>
+    <string name="settings_privacy_app_lock_desc">冷启动或回到前台时验证系统生物识别/锁屏密码；后台音频与锁屏媒体控制不受影响。</string>
+    <string name="settings_privacy_lock_timeout">重新锁定</string>
+    <string name="settings_privacy_no_lockscreen">请先在系统设置中启用锁屏密码或生物识别。</string>
+    <string name="settings_privacy_notification_title">锁屏通知</string>
+    <string name="settings_privacy_hide_title">隐藏片名</string>
+    <string name="settings_privacy_hide_title_desc">锁屏与控制中心媒体通知只显示“正在播放视频”。</string>
 
     <!-- 导入：开关文案使用 core/design 共享资源（design_import_*），与 Wi-Fi 面板同源。 -->
     <string name="settings_import_group">导入</string>
@@ -73,6 +99,34 @@
     <string name="settings_clear_thumbnails">清理缩略图</string>
     <string name="settings_clear_temp">清理临时文件</string>
     <string name="settings_clear_note">清理缓存不会删除文件或待恢复的导入暂存。</string>
+    <string name="settings_storage_trash">回收站</string>
+    <string name="settings_storage_trash_usage_format">%1$d 项 · %2$s</string>
+    <string name="settings_trash_retention">回收站保留</string>
+    <string name="settings_manage_trash">管理回收站</string>
+    <string name="settings_clear_playback_history">清除播放进度与续播记录</string>
+    <string name="settings_clear_playback_title">清除播放记录？</string>
+    <string name="settings_clear_playback_message">将清除所有视频的播放进度、续播记录与播放次数，视频文件本体保持不变。</string>
+    <string name="settings_clear_playback_confirm">清除记录</string>
+    <string name="settings_playback_history_cleared">播放进度与续播记录已清除</string>
+
+    <!-- 回收站 -->
+    <string name="trash_title">回收站</string>
+    <string name="trash_empty">回收站为空</string>
+    <string name="trash_summary">%1$d 项 · 占用 %2$s</string>
+    <string name="trash_entry_meta">%1$s · %2$s · %3$s</string>
+    <string name="trash_restore">还原</string>
+    <string name="trash_delete_forever">彻底删除</string>
+    <string name="trash_empty_action">清空回收站</string>
+    <string name="trash_delete_title">彻底删除？</string>
+    <string name="trash_delete_message">彻底删除“%1$s”后无法恢复，相关播放进度与外挂字幕也会一并清理。</string>
+    <string name="trash_delete_confirm">彻底删除</string>
+    <string name="trash_empty_title">清空回收站？</string>
+    <string name="trash_empty_message">将永久删除回收站内 %1$d 项及全部关联字幕，无法恢复。</string>
+    <string name="trash_empty_confirm">全部删除</string>
+    <string name="trash_restore_done">已还原</string>
+    <string name="trash_delete_done">已彻底删除</string>
+    <string name="trash_empty_done">回收站已清空</string>
+    <string name="trash_action_failed">操作失败：%1$s</string>
 
     <!-- 关于 -->
     <string name="settings_about_version_info">版本信息</string>

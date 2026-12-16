@@ -1,22 +1,33 @@
 package com.privateplayer.feature.home
 
 import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.privateplayer.core.common.di.IoDispatcher
 import com.privateplayer.domain.model.HomeSortOption
+import com.privateplayer.domain.model.HomeViewMode
+import com.privateplayer.domain.model.LibraryQuery
+import com.privateplayer.domain.model.Media
+import com.privateplayer.domain.model.MediaSort
+import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.repository.FileTreeEntry
 import com.privateplayer.domain.repository.FileTreeEntryChangedException
 import com.privateplayer.domain.repository.FileTreeRepository
+import com.privateplayer.domain.repository.MediaFileLocator
+import com.privateplayer.domain.repository.MediaRepository
 import com.privateplayer.domain.repository.SettingsRepository
+import com.privateplayer.domain.repository.TrashRepository
 import com.privateplayer.domain.usecase.PlaybackStopper
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,8 +35,10 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -35,12 +48,32 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 搜索范围。 */
+enum class HomeSearchScope { CURRENT, GLOBAL }
+
+/** 搜索类型筛选。 */
+enum class HomeSearchType { ALL, VIDEO, UNWATCHED, FAVORITE }
+
+/** 跨目录搜索结果。 */
+data class HomeSearchResult(
+    val media: Media,
+    val thumbnailFile: File?,
+    val parentPath: String,
+)
+
 /** 当前目录的文件树状态，路径均相对于私有文件树根目录。 */
 data class HomeUiState(
     val currentDirectory: String = "",
     val entries: List<FileTreeEntry> = emptyList(),
     val sortOption: HomeSortOption = HomeSortOption.NAME_ASC,
+    val viewMode: HomeViewMode = HomeViewMode.COMPACT,
+    val searching: Boolean = false,
     val searchQuery: String = "",
+    val searchScope: HomeSearchScope = HomeSearchScope.CURRENT,
+    val searchType: HomeSearchType = HomeSearchType.ALL,
+    val globalResults: List<HomeSearchResult> = emptyList(),
+    val thumbnailsByMediaId: Map<Long, File> = emptyMap(),
+    val trashRetention: TrashRetention = TrashRetention.FOURTEEN_DAYS,
     val isLoading: Boolean = true,
     val isWorking: Boolean = false,
     @StringRes val errorRes: Int? = null,
@@ -53,6 +86,11 @@ fun videoProgressPercent(entry: FileTreeEntry): Int? {
     if (entry.durationMs <= 0L || entry.playbackPositionMs <= 0L) return 0
     if (entry.playbackPositionMs >= entry.durationMs - entry.durationMs / 50) return 100
     return ((entry.playbackPositionMs * 100.0) / entry.durationMs).roundToInt().coerceIn(0, 100)
+}
+
+private fun FileTreeEntry.isUnfinished(): Boolean {
+    val percent = videoProgressPercent(this) ?: return false
+    return durationMs > 0L && percent in 2..95
 }
 
 internal fun comparatorFor(option: HomeSortOption): Comparator<FileTreeEntry> = Comparator { left, right ->
@@ -83,20 +121,29 @@ private val nameAscOrder = comparatorFor(HomeSortOption.NAME_ASC)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val fileTreeRepository: FileTreeRepository,
+    private val mediaRepository: MediaRepository,
+    private val trashRepository: TrashRepository,
+    private val mediaFileLocator: MediaFileLocator,
     private val settingsRepository: SettingsRepository,
     private val playbackStopper: PlaybackStopper,
+    private val savedStateHandle: SavedStateHandle,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
-    private val currentDirectory = MutableStateFlow("")
+    private val currentDirectory = MutableStateFlow(savedStateHandle.get<String>(KEY_DIRECTORY).orEmpty())
     private val reload = MutableStateFlow(0L)
     private val working = MutableStateFlow(false)
-    private val searchQuery = MutableStateFlow("")
+    private val searching = MutableStateFlow(savedStateHandle.get<Boolean>(KEY_SEARCHING) ?: false)
+    private val searchQuery = MutableStateFlow(savedStateHandle.get<String>(KEY_QUERY).orEmpty())
+    private val searchScope = MutableStateFlow(
+        savedStateHandle.get<String>(KEY_SCOPE)?.let { runCatching { HomeSearchScope.valueOf(it) }.getOrNull() }
+            ?: HomeSearchScope.CURRENT,
+    )
+    private val searchType = MutableStateFlow(
+        savedStateHandle.get<String>(KEY_TYPE)?.let { runCatching { HomeSearchType.valueOf(it) }.getOrNull() }
+            ?: HomeSearchType.ALL,
+    )
     private val messageChannel = Channel<HomeMessage>(Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
-
-    private val sortOptionFlow = settingsRepository.observeSettings()
-        .map { it.display.homeSortOption }
-        .distinctUntilChanged()
 
     private data class DirectoryLoad(
         val currentDirectory: String = "",
@@ -104,6 +151,32 @@ class HomeViewModel @Inject constructor(
         val isLoading: Boolean = true,
         @StringRes val errorRes: Int? = null,
         val errorReason: String? = null,
+    )
+
+    private data class QueryState(
+        val query: String,
+        val searching: Boolean,
+        val scope: HomeSearchScope,
+        val type: HomeSearchType,
+    )
+
+    private data class ViewPreferences(
+        val sort: HomeSortOption,
+        val viewMode: HomeViewMode,
+        val retention: TrashRetention,
+    )
+
+    private data class DirectoryUi(
+        val load: DirectoryLoad,
+        val query: QueryState,
+        val preferences: ViewPreferences,
+    )
+
+    private data class GlobalQuery(
+        val active: Boolean,
+        val query: String,
+        val scope: HomeSearchScope,
+        val type: HomeSearchType,
     )
 
     private val directoryState = combine(currentDirectory, reload) { path, generation -> path to generation }
@@ -119,41 +192,123 @@ class HomeViewModel @Inject constructor(
         }
         .flowOn(ioDispatcher)
 
-    val uiState: StateFlow<HomeUiState> = combine(
-        directoryState,
-        sortOptionFlow,
+    private val queryState = combine(searchQuery, searching, searchScope, searchType) { query, searchingValue, scope, type ->
+        QueryState(query = query, searching = searchingValue, scope = scope, type = type)
+    }
+
+    private val viewPreferences = settingsRepository.observeSettings()
+        .map { ViewPreferences(it.display.homeSortOption, it.display.homeViewMode, it.storage.trashRetention) }
+        .distinctUntilChanged()
+
+    private val directoryUi = combine(directoryState, queryState, viewPreferences) { load, query, preferences ->
+        DirectoryUi(load, query, preferences)
+    }
+
+    private val globalResultsFlow: Flow<List<HomeSearchResult>> = combine(
+        searching,
         searchQuery,
-        working,
-    ) { load, sortOption, query, isWorking ->
-        val trimmed = query.trim()
-        val filtered = if (trimmed.isEmpty()) {
-            load.rawEntries
-        } else {
-            load.rawEntries.filter { it.name.contains(trimmed, ignoreCase = true) }
+        searchScope,
+        searchType,
+    ) { active, query, scope, type ->
+        GlobalQuery(active, query.trim(), scope, type)
+    }
+        .distinctUntilChanged()
+        .flatMapLatest { (active, query, scope, type) ->
+            if (!active || scope != HomeSearchScope.GLOBAL || query.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                mediaRepository.observeLibrary(
+                    LibraryQuery(
+                        search = query,
+                        favoritesOnly = type == HomeSearchType.FAVORITE,
+                        sort = MediaSort.LAST_PLAYED_DESC,
+                    ),
+                ).map { list ->
+                    list.asSequence()
+                        .filter { media ->
+                            when (type) {
+                                HomeSearchType.ALL, HomeSearchType.VIDEO, HomeSearchType.FAVORITE -> true
+                                HomeSearchType.UNWATCHED ->
+                                    media.durationMs > 0L && media.progress >= 0.02f && media.progress < 0.95f
+                            }
+                        }
+                        .map { media ->
+                            HomeSearchResult(
+                                media = media,
+                                thumbnailFile = mediaFileLocator.thumbnailFile(media.thumbnailPath),
+                                parentPath = media.relativePath
+                                    .removePrefix("media/")
+                                    .substringBeforeLast('/', ""),
+                            )
+                        }
+                        .toList()
+                }
+            }
         }
-        val sorted = filtered.sortedWith(comparatorFor(sortOption))
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        directoryUi,
+        working,
+        globalResultsFlow,
+    ) { directory, isWorking, globalResults ->
+        val trimmed = directory.query.query.trim()
+        val filtered = if (trimmed.isEmpty()) {
+            directory.load.rawEntries
+        } else {
+            directory.load.rawEntries.filter { it.name.contains(trimmed, ignoreCase = true) }
+        }.filter { entry ->
+            when (directory.query.type) {
+                HomeSearchType.ALL -> true
+                HomeSearchType.VIDEO -> entry.isVideo
+                HomeSearchType.UNWATCHED -> entry.isUnfinished()
+                HomeSearchType.FAVORITE -> entry.isFavorite
+            }
+        }
+        val sorted = filtered.sortedWith(comparatorFor(directory.preferences.sort))
+        val thumbnails = sorted.mapNotNull { entry ->
+            entry.mediaId?.let { id -> mediaFileLocator.thumbnailFile(entry.thumbnailPath)?.let { id to it } }
+        }.toMap()
         HomeUiState(
-            currentDirectory = load.currentDirectory,
+            currentDirectory = directory.load.currentDirectory,
             entries = sorted,
-            sortOption = sortOption,
-            searchQuery = query,
-            isLoading = load.isLoading,
+            sortOption = directory.preferences.sort,
+            viewMode = directory.preferences.viewMode,
+            searching = directory.query.searching,
+            searchQuery = directory.query.query,
+            searchScope = directory.query.scope,
+            searchType = directory.query.type,
+            globalResults = globalResults,
+            thumbnailsByMediaId = thumbnails,
+            trashRetention = directory.preferences.retention,
+            isLoading = directory.load.isLoading,
             isWorking = isWorking,
-            errorRes = load.errorRes,
-            errorReason = load.errorReason,
+            errorRes = directory.load.errorRes,
+            errorReason = directory.load.errorReason,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
+    private fun persistState() {
+        savedStateHandle[KEY_DIRECTORY] = currentDirectory.value
+        savedStateHandle[KEY_SEARCHING] = searching.value
+        savedStateHandle[KEY_QUERY] = searchQuery.value
+        savedStateHandle[KEY_SCOPE] = searchScope.value.name
+        savedStateHandle[KEY_TYPE] = searchType.value.name
+    }
+
     fun openDirectory(path: String) {
         searchQuery.value = ""
+        searching.value = false
         currentDirectory.value = path
+        persistState()
     }
 
     fun navigateUp() {
         val path = currentDirectory.value
         if (path.isNotEmpty()) {
             searchQuery.value = ""
+            searching.value = false
             currentDirectory.value = path.substringBeforeLast('/', "")
+            persistState()
         }
     }
 
@@ -161,8 +316,29 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setHomeSortOption(option) }
     }
 
+    fun setViewMode(mode: HomeViewMode) {
+        viewModelScope.launch { settingsRepository.setHomeViewMode(mode) }
+    }
+
+    fun setSearching(value: Boolean) {
+        searching.value = value
+        if (!value) searchQuery.value = ""
+        persistState()
+    }
+
     fun setSearchQuery(query: String) {
         searchQuery.value = query
+        persistState()
+    }
+
+    fun setSearchScope(scope: HomeSearchScope) {
+        searchScope.value = scope
+        persistState()
+    }
+
+    fun setSearchType(type: HomeSearchType) {
+        searchType.value = type
+        persistState()
     }
 
     fun retry() {
@@ -215,25 +391,108 @@ class HomeViewModel @Inject constructor(
         )
     }
 
+    /** 删除默认移入回收站；立即永久删除模式下直接清理。 */
     fun delete(entry: FileTreeEntry) {
-        perform(
-            failureMessage = HomeMessage.DeleteFailed,
-            successMessage = HomeMessage.Deleted,
-            action = {
-                playbackStopper.stopIfAffected(entry.path)
-                fileTreeRepository.delete(entry)
-            },
-        )
+        if (!working.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            try {
+                val outcome = withContext(ioDispatcher) {
+                    playbackStopper.stopIfAffected(entry.path)
+                    val result = trashRepository.moveToTrash(listOf(entry))
+                    val moved = result.succeeded
+                    when {
+                        moved.isEmpty() && entry.path in result.changedTargets -> DeleteOutcome.Changed
+                        moved.isEmpty() -> DeleteOutcome.Failed
+                        else -> {
+                            val retention = settingsRepository.observeSettings().first().storage.trashRetention
+                            if (retention == TrashRetention.IMMEDIATE) {
+                                moved.forEach { trashRepository.deletePermanently(it.id) }
+                                DeleteOutcome.Immediate
+                            } else {
+                                DeleteOutcome.Trashed(moved.map { it.id })
+                            }
+                        }
+                    }
+                }
+                when (outcome) {
+                    DeleteOutcome.Changed -> messageChannel.send(HomeMessage.DeleteTargetChanged)
+                    DeleteOutcome.Failed -> messageChannel.send(HomeMessage.DeleteFailed)
+                    DeleteOutcome.Immediate -> messageChannel.send(HomeMessage.Deleted)
+                    is DeleteOutcome.Trashed -> messageChannel.send(HomeMessage.Trashed(outcome.ids))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                messageChannel.send(HomeMessage.DeleteFailed)
+            } finally {
+                working.value = false
+            }
+        }
     }
 
-    /**
-     * 批量删除（F-41）：逐项执行，先停播放再删文件；成功项移除、失败项保留并汇总原因。
-     * 播放安全沿用单项路径的 [PlaybackStopper]，不改变 MediaSession 生命周期契约。
-     */
+    private sealed interface DeleteOutcome {
+        data object Changed : DeleteOutcome
+        data object Failed : DeleteOutcome
+        data object Immediate : DeleteOutcome
+        data class Trashed(val ids: List<String>) : DeleteOutcome
+    }
+
+    /** 批量删除移入回收站；部分失败保留失败项，成功项可撤销。 */
     fun deleteBatch(entries: List<FileTreeEntry>, onResult: (BatchResult) -> Unit) {
-        performBatch(entries, onResult) { entry ->
-            playbackStopper.stopIfAffected(entry.path)
-            fileTreeRepository.delete(entry)
+        if (entries.isEmpty()) return
+        if (!working.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            val result = try {
+                withContext(ioDispatcher) {
+                    entries.forEach { playbackStopper.stopIfAffected(it.path) }
+                    val outcome = trashRepository.moveToTrash(entries)
+                    var succeeded = outcome.succeeded.map { it.originalPath }
+                    var trashedIds = outcome.succeeded.map { it.id }
+                    val failures = outcome.failed.toMutableList()
+                    val retention = settingsRepository.observeSettings().first().storage.trashRetention
+                    if (retention == TrashRetention.IMMEDIATE) {
+                        outcome.succeeded.forEach { entry ->
+                            val deleted = trashRepository.deletePermanently(entry.id)
+                            if (deleted is com.privateplayer.domain.model.OperationOutcome.Failure) {
+                                failures += entry.originalPath to deleted.message
+                                succeeded = succeeded.filterNot { it == entry.originalPath }
+                            }
+                        }
+                        trashedIds = emptyList()
+                    }
+                    BatchResult(
+                        succeeded = succeeded,
+                        failed = failures,
+                        changedTargets = outcome.changedTargets,
+                        trashedIds = trashedIds,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                BatchResult(emptyList(), entries.map { it.path to (error.message ?: "") }, entries.map { it.path }.toSet())
+            } finally {
+                working.value = false
+            }
+            onResult(result)
+        }
+    }
+
+    /** 撤销回收站条目（Snackbar 操作）。 */
+    fun restoreTrash(ids: List<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            var restored = 0
+            var failed = 0
+            withContext(ioDispatcher) {
+                ids.forEach { id ->
+                    when (trashRepository.restore(id)) {
+                        is com.privateplayer.domain.model.OperationOutcome.Success -> restored++
+                        is com.privateplayer.domain.model.OperationOutcome.Failure -> failed++
+                    }
+                }
+            }
+            messageChannel.send(HomeMessage.RestoreDone(restored, failed))
         }
     }
 
@@ -311,5 +570,13 @@ class HomeViewModel @Inject constructor(
                 working.value = false
             }
         }
+    }
+
+    private companion object {
+        const val KEY_DIRECTORY = "home_directory"
+        const val KEY_SEARCHING = "home_searching"
+        const val KEY_QUERY = "home_query"
+        const val KEY_SCOPE = "home_search_scope"
+        const val KEY_TYPE = "home_search_type"
     }
 }

@@ -60,6 +60,13 @@
     <string name="detail_delete_failed">删除失败，请确认文件仍然存在后重试。</string>
     <string name="detail_delete_target_changed">文件已变化，请重新选择后再删除</string>
     <string name="detail_deleted">已删除</string>
+    <string name="detail_trashed">已移至回收站</string>
+    <string name="detail_undo">撤销</string>
+    <string name="detail_restored">已还原</string>
+    <string name="detail_restore_failed">还原失败：%1$s</string>
+    <string name="detail_favorite">收藏</string>
+    <string name="detail_unfavorite">取消收藏</string>
+    <string name="detail_favorite_failed">收藏操作失败：%1$s</string>
     <string name="detail_subtitle_added">字幕已添加</string>
     <string name="detail_subtitle_deleted">字幕已删除</string>
     <string name="detail_subtitle_op_failed">字幕操作失败：%1$s</string>

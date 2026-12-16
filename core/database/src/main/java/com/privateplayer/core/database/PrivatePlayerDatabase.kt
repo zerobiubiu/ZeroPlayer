@@ -7,12 +7,14 @@ import com.privateplayer.core.database.dao.ImportTaskDao
 import com.privateplayer.core.database.dao.MediaDao
 import com.privateplayer.core.database.dao.PlaybackHistoryDao
 import com.privateplayer.core.database.dao.PlaylistDao
+import com.privateplayer.core.database.dao.TrashEntryDao
 import com.privateplayer.core.database.entity.FolderEntity
 import com.privateplayer.core.database.entity.ImportTaskEntity
 import com.privateplayer.core.database.entity.MediaEntity
 import com.privateplayer.core.database.entity.PlaybackHistoryEntity
 import com.privateplayer.core.database.entity.PlaylistEntity
 import com.privateplayer.core.database.entity.PlaylistItemEntity
+import com.privateplayer.core.database.entity.TrashEntryEntity
 
 @Database(
     entities = [
@@ -22,6 +24,7 @@ import com.privateplayer.core.database.entity.PlaylistItemEntity
         PlaylistEntity::class,
         PlaylistItemEntity::class,
         ImportTaskEntity::class,
+        TrashEntryEntity::class,
     ],
     version = PrivatePlayerDatabase.VERSION,
     exportSchema = true,
@@ -38,8 +41,10 @@ abstract class PrivatePlayerDatabase : RoomDatabase() {
 
     abstract fun importTaskDao(): ImportTaskDao
 
+    abstract fun trashEntryDao(): TrashEntryDao
+
     companion object {
-        const val VERSION = 3
+        const val VERSION = 4
 
         /** 位于 `databases/` 目录：`databases/media.db`。 */
         const val NAME = "media.db"

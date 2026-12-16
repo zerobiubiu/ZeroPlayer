@@ -35,6 +35,7 @@ class WebUploadService : Service() {
         }
         servingGeneration = generation
         val directory = intent?.getStringExtra(EXTRA_DIRECTORY).orEmpty()
+        val requirePin = intent?.getBooleanExtra(EXTRA_REQUIRE_PIN, false) == true
         try {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(
@@ -50,7 +51,10 @@ class WebUploadService : Service() {
             val notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
                 .setContentTitle("网页文件服务")
-                .setContentText("局域网内无需登录即可读写和删除文件。")
+                .setContentText(
+                    if (requirePin) "局域网内需输入访问口令后读写和删除文件。"
+                    else "局域网内无需登录即可读写和删除文件。",
+                )
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .addAction(0, "停止", stop)
@@ -85,6 +89,7 @@ class WebUploadService : Service() {
     companion object {
         const val EXTRA_GENERATION = "generation"
         const val EXTRA_DIRECTORY = "directory"
+        const val EXTRA_REQUIRE_PIN = "require_pin"
         private const val ACTION_STOP = "com.privateplayer.media.STOP_WEB_UPLOAD"
         private const val CHANNEL_ID = "web_upload_service"
         private const val NOTIFICATION_ID = 4212

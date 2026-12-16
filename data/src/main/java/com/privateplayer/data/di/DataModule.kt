@@ -9,6 +9,7 @@ import com.privateplayer.data.repository.MediaRepositoryImpl
 import com.privateplayer.data.repository.PlaybackHistoryRepositoryImpl
 import com.privateplayer.data.repository.PlaylistRepositoryImpl
 import com.privateplayer.data.repository.StorageRepositoryImpl
+import com.privateplayer.data.repository.TrashRepositoryImpl
 import com.privateplayer.data.webupload.WebUploadServiceController
 import com.privateplayer.domain.repository.FileTreeRepository
 import com.privateplayer.domain.repository.FolderRepository
@@ -17,6 +18,7 @@ import com.privateplayer.domain.repository.MediaRepository
 import com.privateplayer.domain.repository.PlaybackHistoryRepository
 import com.privateplayer.domain.repository.PlaylistRepository
 import com.privateplayer.domain.repository.StorageRepository
+import com.privateplayer.domain.repository.TrashRepository
 import com.privateplayer.domain.repository.WebUploadController
 import dagger.Binds
 import dagger.Module
@@ -63,4 +65,8 @@ abstract class DataModule {
     @Binds
     @Singleton
     abstract fun bindWebUploadController(impl: WebUploadServiceController): WebUploadController
+
+    @Binds
+    @Singleton
+    abstract fun bindTrashRepository(impl: TrashRepositoryImpl): TrashRepository
 }

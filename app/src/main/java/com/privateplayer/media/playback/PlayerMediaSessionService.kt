@@ -33,6 +33,8 @@ import com.privateplayer.core.playback.PlaybackStatus
 import com.privateplayer.core.playback.session.MpvMedia3Player
 import com.privateplayer.feature.player.PlaybackCoordinator
 import com.privateplayer.feature.player.PlaybackServiceStarter
+import com.privateplayer.domain.repository.SettingsRepository
+import com.privateplayer.feature.player.PlayerPipCommands
 import com.privateplayer.media.MainActivity
 import com.privateplayer.media.R
 import dagger.Module
@@ -52,6 +54,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -63,6 +66,8 @@ import kotlinx.coroutines.launch
 @kotlin.OptIn(ExperimentalCoroutinesApi::class)
 class PlayerMediaSessionService : MediaSessionService() {
     @Inject lateinit var coordinator: PlaybackCoordinator
+
+    @Inject lateinit var settingsRepository: SettingsRepository
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -93,6 +98,7 @@ class PlayerMediaSessionService : MediaSessionService() {
     private var foregroundAttempt = 0L
     private var notificationFailed = false
     private var notificationRevision = 0L
+    @Volatile private var hideNotificationTitle = false
     private val dismissalKey = UUID.randomUUID().toString()
 
     private val actionFactory = object : MediaNotification.ActionFactory {
@@ -207,6 +213,15 @@ class PlayerMediaSessionService : MediaSessionService() {
             mediaSession = session
             // 应用内直接控制引擎，不等待外部控制器连接也必须注册通知观察者。
             addSession(session)
+            serviceScope.launch {
+                settingsRepository.observeSettings()
+                    .map { it.privacy.hideNotificationTitle }
+                    .distinctUntilChanged()
+                    .collect { hidden ->
+                        hideNotificationTitle = hidden
+                        mediaSession?.let { refreshNotification(it) }
+                    }
+            }
         } catch (error: Exception) {
             coordinator.reportError(getString(R.string.app_service_session_failed, error.message ?: getString(R.string.app_service_unknown_error)))
             stopSelf()
@@ -228,6 +243,22 @@ class PlayerMediaSessionService : MediaSessionService() {
         if (intent?.action == ACTION_CLOSE_PLAYBACK) {
             closePlayback()
             return START_NOT_STICKY
+        }
+        when (intent?.action) {
+            PlayerPipCommands.ACTION_PLAY_PAUSE -> {
+                coordinator.playPause()
+                return START_NOT_STICKY
+            }
+            PlayerPipCommands.ACTION_REWIND -> {
+                val step = coordinator.uiState.value.playbackPrefs.seekStepSeconds * 1_000L
+                coordinator.seekBy(-step)
+                return START_NOT_STICKY
+            }
+            PlayerPipCommands.ACTION_FORWARD -> {
+                val step = coordinator.uiState.value.playbackPrefs.seekStepSeconds * 1_000L
+                coordinator.seekBy(step)
+                return START_NOT_STICKY
+            }
         }
         val result = super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACTION_DISMISS_NOTIFICATION && intent.getStringExtra(EXTRA_DISMISS_KEY) == dismissalKey) {
@@ -333,24 +364,25 @@ class PlayerMediaSessionService : MediaSessionService() {
                 actionFactory,
             ) { updated ->
                 if (revision == notificationRevision && !synchronized(notificationLock) { destroyed || notificationFailed }) {
-                    notificationManager.notify(updated.notificationId, updated.notification)
+                    notificationManager.notify(updated.notificationId, shownNotificationOr(updated.notification))
                 }
             }
+            val shownNotification = pruneNotification(notification.notification)
             synchronized(notificationLock) {
                 if (destroyed) return
                 val playing = session.player.playWhenReady && session.player.playbackState != Player.STATE_ENDED &&
                     session.player.playbackState != Player.STATE_IDLE
                 if (focusPreparation || playing) {
                     if (inForeground) {
-                        notificationManager.notify(notification.notificationId, notification.notification)
+                        notificationManager.notify(notification.notificationId, shownNotification)
                     } else {
-                        startPlaybackForeground(notification.notification)
+                        startPlaybackForeground(shownNotification)
                         inForeground = true
                     }
                 } else {
                     if (inForeground) stopForeground(STOP_FOREGROUND_DETACH)
                     inForeground = false
-                    notificationManager.notify(notification.notificationId, notification.notification)
+                    notificationManager.notify(notification.notificationId, shownNotification)
                 }
             }
         } catch (error: RuntimeException) {
@@ -361,6 +393,23 @@ class PlayerMediaSessionService : MediaSessionService() {
             coordinator.onForegroundServiceFailure(this, error.message ?: error.javaClass.simpleName)
         }
     }
+
+    private fun pruneNotification(notification: Notification): Notification {
+        if (!hideNotificationTitle) return notification
+        val privateTitle = getString(R.string.app_notification_private_title)
+        notification.tickerText = privateTitle
+        notification.extras?.let { extras ->
+            extras.putCharSequence(Notification.EXTRA_TITLE, privateTitle)
+            extras.putCharSequence(Notification.EXTRA_TEXT, null)
+            extras.putCharSequence(Notification.EXTRA_SUB_TEXT, null)
+            extras.putCharSequence(Notification.EXTRA_BIG_TEXT, null)
+            extras.putCharSequence(Notification.EXTRA_TITLE_BIG, null)
+        }
+        return notification
+    }
+
+    private fun shownNotificationOr(updated: Notification): Notification =
+        if (hideNotificationTitle) pruneNotification(updated) else updated
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val snapshot = playbackEngine?.snapshot?.value

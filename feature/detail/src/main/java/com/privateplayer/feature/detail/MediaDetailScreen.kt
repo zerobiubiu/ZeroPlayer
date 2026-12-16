@@ -22,13 +22,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Subtitles
@@ -41,8 +44,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -61,6 +66,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import com.privateplayer.core.common.format.formatBytes
 import com.privateplayer.core.common.format.formatBitrate
 import com.privateplayer.core.common.format.formatDateTime
@@ -68,7 +76,6 @@ import com.privateplayer.core.common.format.formatDuration
 import com.privateplayer.core.common.format.formatPercent
 import com.privateplayer.core.design.components.AppTopBar
 import com.privateplayer.core.design.components.ConfirmDialog
-import com.privateplayer.core.design.components.DeleteDialog
 import com.privateplayer.core.design.components.FileAction
 import com.privateplayer.core.design.components.FileActionMenuContent
 import com.privateplayer.core.design.components.InfoRow
@@ -78,8 +85,10 @@ import com.privateplayer.core.design.components.MoveDialog
 import com.privateplayer.core.design.components.NameDialog
 import com.privateplayer.core.design.components.SectionHeader
 import com.privateplayer.core.design.components.rememberFileActionMenuGroups
+import com.privateplayer.core.design.theme.PrismAmber
 import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.domain.model.SubtitleFile
 import com.privateplayer.domain.repository.FileTreeEntry
 
@@ -92,11 +101,19 @@ fun MediaDetailScreen(
     onExportFile: (path: String, name: String) -> Unit,
     onShareFile: (path: String) -> Unit,
     modifier: Modifier = Modifier,
+    mediaId: Long? = null,
     viewModel: MediaDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(mediaId) {
+        if (mediaId != null) viewModel.selectMedia(mediaId)
+    }
+    LaunchedEffect(state.closeRequested) {
+        if (state.closeRequested) onBack()
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs.toTypedArray()) }
+    val undoLabel = stringResource(R.string.detail_undo)
 
     var subtitleToDelete by remember { mutableStateOf<SubtitleFile?>(null) }
     var menuEntry by remember { mutableStateOf<FileTreeEntry?>(null) }
@@ -108,15 +125,32 @@ fun MediaDetailScreen(
         if (uri != null) viewModel.importSubtitle(uri.toString())
     }
 
-    LaunchedEffect(messageText) {
-        messageText?.let {
-            snackbarHostState.showSnackbar(it)
-            viewModel.consumeMessage()
+    LaunchedEffect(messageText, state.undoTrashId) {
+        val text = messageText ?: return@LaunchedEffect
+        val undoId = state.undoTrashId
+        val timeoutJob = if (undoId != null) {
+            launch {
+                delay(5_000L)
+                snackbarHostState.currentSnackbarData?.dismiss()
+            }
+        } else null
+        val result = snackbarHostState.showSnackbar(
+            text,
+            actionLabel = if (undoId != null) undoLabel else null,
+            withDismissAction = undoId != null,
+            duration = if (undoId != null) SnackbarDuration.Indefinite else SnackbarDuration.Short,
+        )
+        timeoutJob?.cancel()
+        if (result == SnackbarResult.ActionPerformed && undoId != null) {
+            viewModel.restoreTrash(undoId)
+        } else if (undoId != null) {
+            viewModel.finishAfterTrash()
         }
+        viewModel.consumeMessage()
     }
 
-    LaunchedEffect(state.isLoading, state.media) {
-        if (!state.isLoading && state.media == null) onBack()
+    LaunchedEffect(state.isLoading, state.media, mediaId) {
+        if (mediaId == null && !state.isLoading && state.media == null) onBack()
     }
 
     val media = state.media
@@ -126,7 +160,11 @@ fun MediaDetailScreen(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = { AppTopBar(title = stringResource(R.string.detail_title), onBack = onBack) },
         ) { innerPadding ->
-            LoadingState(modifier = Modifier.padding(innerPadding).padding(top = 120.dp))
+            LoadingState(
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .padding(top = Spacing.xxxl + Spacing.xxl + Spacing.xl),
+            )
         }
         return
     }
@@ -168,7 +206,7 @@ fun MediaDetailScreen(
                                         FileAction.Share -> onShareFile(entry.path)
                                         FileAction.Rename -> fileDialog = DetailFileDialog.Rename(entry)
                                         FileAction.Move -> fileDialog = DetailFileDialog.Move(entry)
-                                        FileAction.Delete -> fileDialog = DetailFileDialog.Delete(entry)
+                                        FileAction.Delete -> viewModel.delete(entry)
                                         FileAction.Details, FileAction.FileInfo -> Unit
                                     }
                                 }
@@ -188,10 +226,11 @@ fun MediaDetailScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = Spacing.contentBottom),
+                contentPadding = PaddingValues(bottom = Spacing.xxl),
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 720.dp),
+                    .widthIn(max = 720.dp)
+                    .navigationBarsPadding(),
             ) {
                 item {
                     Box(
@@ -229,17 +268,33 @@ fun MediaDetailScreen(
                             .padding(horizontal = Spacing.screenHorizontal)
                             .padding(top = Spacing.lg),
                     ) {
-                        Text(
-                            text = media.displayName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(verticalAlignment = Alignment.Top) {
+                            Text(
+                                text = media.displayName,
+                                style = MaterialTheme.typography.headlineSmall,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = viewModel::toggleFavorite,
+                                enabled = !state.isWorking,
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (media.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = stringResource(
+                                        if (media.isFavorite) R.string.detail_unfavorite else R.string.detail_favorite,
+                                    ),
+                                    tint = if (media.isFavorite) PrismAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                         if (media.hasProgress) {
                             Spacer(Modifier.height(Spacing.sm))
                             Text(
                                 stringResource(R.string.detail_progress_format, formatPercent(media.progress)),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -273,7 +328,12 @@ fun MediaDetailScreen(
                         media.videoCodec?.let { InfoRow(stringResource(R.string.detail_video_codec), it) }
                         if (bitrate != null) InfoRow(stringResource(R.string.detail_bitrate), bitrate)
                         if (media.durationMs <= 0 && !resolution && media.videoCodec == null && bitrate == null) {
-                            Text(stringResource(R.string.detail_not_probed), modifier = Modifier.padding(horizontal = Spacing.screenHorizontal))
+                            Text(
+                                stringResource(R.string.detail_not_probed),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = Spacing.screenHorizontal),
+                            )
                         }
                     }
                 }
@@ -407,15 +467,6 @@ fun MediaDetailScreen(
             },
         )
 
-        is DetailFileDialog.Delete -> DeleteDialog(
-            entry = active.entry,
-            onDismiss = { fileDialog = null },
-            onConfirm = {
-                fileDialog = null
-                viewModel.delete(active.entry)
-            },
-        )
-
         null -> Unit
     }
 }
@@ -424,7 +475,6 @@ fun MediaDetailScreen(
 private sealed interface DetailFileDialog {
     data class Rename(val entry: FileTreeEntry) : DetailFileDialog
     data class Move(val entry: FileTreeEntry) : DetailFileDialog
-    data class Delete(val entry: FileTreeEntry) : DetailFileDialog
 }
 
 @Composable

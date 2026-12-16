@@ -136,6 +136,8 @@ class DetailSettingsInstrumentedTest {
             LocalSubtitleStore(storage, SafDocuments(context)),
             StorageMediaFileLocator(storage),
             NoOpPlaybackStopper,
+            TestTrashRepository(),
+            PreferencesSettingsRepository(context),
             context,
             Dispatchers.IO,
         )
@@ -251,6 +253,9 @@ class DetailSettingsInstrumentedTest {
                 override suspend fun clearThumbnailCache(): OperationOutcome = error("本测试不清理缓存")
                 override suspend fun clearTemporaryFiles(): OperationOutcome = error("本测试不清理缓存")
             },
+            TestMediaRepository(),
+            TestTrashRepository(),
+            context,
             object : PlaybackEngineProvider {
                 override val backendLabel = "测试引擎"
                 override val backendDetail = "测试状态"
@@ -379,6 +384,7 @@ class DetailSettingsInstrumentedTest {
     }
 
     private fun exerciseNumericSettings(repository: PreferencesSettingsRepository) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val viewModel = SettingsViewModel(
             repository,
             object : StorageRepository {
@@ -387,6 +393,9 @@ class DetailSettingsInstrumentedTest {
                 override suspend fun clearThumbnailCache(): OperationOutcome = error("本测试不清理缓存")
                 override suspend fun clearTemporaryFiles(): OperationOutcome = error("本测试不清理缓存")
             },
+            TestMediaRepository(),
+            TestTrashRepository(),
+            context,
             object : PlaybackEngineProvider {
                 override val backendLabel = "测试引擎"
                 override val backendDetail = "测试状态"
@@ -472,7 +481,6 @@ class DetailSettingsInstrumentedTest {
 private class DetailMediaRepository(private val media: Media) : MediaRepository {
     override fun observeById(id: Long): Flow<Media?> = flowOf(media.takeIf { it.id == id })
     override fun observeRecentlyAdded(limit: Int): Flow<List<Media>> = error("详情页不应调用")
-    override fun observeContinueWatching(limit: Int): Flow<List<Media>> = error("详情页不应调用")
     override fun observeFavorites(limit: Int): Flow<List<Media>> = error("详情页不应调用")
     override fun observeRecentlyPlayed(limit: Int): Flow<List<Media>> = error("详情页不应调用")
     override fun observeLibrary(query: LibraryQuery): Flow<List<Media>> = error("详情页不应调用")

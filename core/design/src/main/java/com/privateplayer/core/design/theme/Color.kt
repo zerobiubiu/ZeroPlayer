@@ -4,6 +4,13 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
+/** 分光棱镜品牌色：冷靛紫与影院琥珀金。 */
+val PrismIndigo: Color = Color(0xFF8E7DFF)
+val PrismAmber: Color = Color(0xFFF2BF48)
+
+/** 影院暗色基底（非纯黑，避免 OLED 光晕）。 */
+val Obsidian: Color = Color(0xFF131218)
+
 /**
  * 品牌色板：以中性色为主的“私人影院”气质。
  *

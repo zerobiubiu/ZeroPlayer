@@ -29,8 +29,10 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.FileAlreadyExistsException
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -46,11 +48,15 @@ internal class WebUploadRequestHandler(
     private val tree: FileTreeRepository,
     private val imports: ImportRepository,
     private val scheduler: ImportWorkScheduler,
+    private val accessPin: String? = null,
     private val onTransfer: (WebTransferRecord) -> Unit,
 ) {
     private val journal = WebUploadJournal(storage, tasks, scheduler)
     /** 实例级上传互斥，避免跨服务重启遗留状态或误报 409。 */
     private val uploading = AtomicBoolean(false)
+
+    /** 仅内存存活的一次性登录会话；服务停止后随处理器一起丢弃。 */
+    private val sessions = ConcurrentHashMap.newKeySet<String>()
 
     fun recover() = journal.recover()
 
@@ -65,6 +71,15 @@ internal class WebUploadRequestHandler(
             }
             val path = parsed.path ?: throw BadHttpRequest("请求地址无效")
             val query = LocalHttpProtocol.queryParameters(parsed.rawQuery)
+            if (accessPin != null && !isAuthenticated(request.headers["cookie"])) {
+                when {
+                    request.method == "POST" && path == "/auth" -> handleAuth(socket, input, request)
+                    (request.method == "GET" || request.method == "HEAD") && path == "/" ->
+                        respondAuthPage(socket, 401, wrongPin = false, head = request.method == "HEAD")
+                    else -> respond(socket, 401, jsonError("需要访问口令"))
+                }
+                return
+            }
             when {
                 request.method == "GET" && path == "/" -> asset(socket, "index.html", "text/html; charset=utf-8")
                 request.method == "GET" && path == "/app.js" -> asset(socket, "app.js", "text/javascript; charset=utf-8")
@@ -429,22 +444,119 @@ internal class WebUploadRequestHandler(
         respond(socket, 200, content, type)
     }
 
+    private fun isAuthenticated(cookieHeader: String?): Boolean {
+        if (cookieHeader.isNullOrBlank()) return false
+        return cookieHeader.split(';').any { part ->
+            val trimmed = part.trim()
+            trimmed.startsWith("zp_session=") &&
+                sessions.contains(trimmed.removePrefix("zp_session="))
+        }
+    }
+
+    private fun handleAuth(socket: Socket, input: BufferedInputStream, request: LocalHttpRequest) {
+        val length = requestContentLength(request.headers["content-length"])
+        if (length == null || length > MAX_AUTH_BODY_BYTES) {
+            respondAuthPage(socket, 401, wrongPin = true, head = false)
+            return
+        }
+        val bodyBytes = ByteArray(length.toInt())
+        var offset = 0
+        while (offset < bodyBytes.size) {
+            val read = input.read(bodyBytes, offset, bodyBytes.size - offset)
+            if (read < 0) throw EOFException("登录请求未完整接收")
+            if (read == 0) continue
+            offset += read
+        }
+        val pin = runCatching {
+            LocalHttpProtocol.queryParameters(String(bodyBytes, StandardCharsets.UTF_8))["pin"]
+        }.getOrNull()
+        val expected = accessPin
+        val matched = pin != null && expected != null &&
+            MessageDigest.isEqual(pin.toByteArray(StandardCharsets.UTF_8), expected.toByteArray(StandardCharsets.UTF_8))
+        if (!matched) {
+            respondAuthPage(socket, 401, wrongPin = true, head = false)
+            return
+        }
+        val token = UUID.randomUUID().toString()
+        sessions += token
+        val headers = "Set-Cookie: zp_session=$token; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400\r\n" +
+            "Location: /\r\n"
+        respond(socket, 303, ByteArray(0), "text/plain; charset=utf-8", extra = headers)
+    }
+
+    private fun respondAuthPage(socket: Socket, code: Int, wrongPin: Boolean, head: Boolean) {
+        val error = if (wrongPin) """<p class="error" role="alert">口令不正确，请查看手机上的 6 位访问口令。</p>""" else ""
+        val html = """
+            <!doctype html>
+            <html lang="zh-CN">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>访问口令 - ZeroPlayer</title>
+              <style>
+                :root { color-scheme: dark; }
+                * { box-sizing: border-box; }
+                body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #131218; color: #e6e1e9;
+                       font-family: system-ui, -apple-system, "Segoe UI", sans-serif; padding: 24px; }
+                main { width: min(100%, 380px); background: #1b1a20; border: 1px solid #35323c; border-radius: 20px; padding: 28px; }
+                h1 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
+                p { margin: 0 0 20px; color: #c9c5d6; font-size: 14px; line-height: 1.6; }
+                .error { color: #ffb4ab; }
+                label { display: block; font-size: 13px; color: #c9c5d6; margin-bottom: 8px; }
+                input { width: 100%; min-height: 52px; border-radius: 14px; border: 1px solid #5b5570; background: #131218;
+                        color: #e6e1e9; font-size: 24px; letter-spacing: 0.35em; text-align: center; padding: 8px 12px; }
+                input:focus { outline: 2px solid #8e7dff; outline-offset: 2px; }
+                button { width: 100%; min-height: 48px; margin-top: 16px; border: 0; border-radius: 99px; background: #8e7dff;
+                         color: #170065; font-size: 15px; font-weight: 600; }
+              </style>
+            </head>
+            <body>
+              <main>
+                <h1>ZeroPlayer</h1>
+                <p>请输入手机 Wi-Fi 导入面板上显示的 6 位访问口令。</p>
+                $error
+                <form method="post" action="/auth">
+                  <label for="pin">访问口令</label>
+                  <input id="pin" name="pin" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+                         autocomplete="one-time-code" autofocus required>
+                  <button type="submit">继续</button>
+                </form>
+              </main>
+            </body>
+            </html>
+        """.trimIndent()
+        val bytes = html.toByteArray(StandardCharsets.UTF_8)
+        respond(
+            socket, code, if (head) ByteArray(0) else bytes, "text/html; charset=utf-8",
+            csp = AUTH_PAGE_CSP, declaredLength = bytes.size.toLong(),
+        )
+    }
+
     private fun jsonError(message: String): String = JSONObject().put("error", message).toString()
 
     private fun respond(socket: Socket, code: Int, body: String) =
         respond(socket, code, body.toByteArray(StandardCharsets.UTF_8), "application/json; charset=utf-8")
 
-    private fun respond(socket: Socket, code: Int, body: ByteArray, type: String) {
-        val headers = responseHeaders(code, type, body.size.toLong())
+    private fun respond(
+        socket: Socket,
+        code: Int,
+        body: ByteArray,
+        type: String,
+        extra: String = "",
+        csp: String = DEFAULT_WEB_CSP,
+        declaredLength: Long = body.size.toLong(),
+    ) {
+        val headers = responseHeaders(code, type, declaredLength, extra, csp)
         socket.getOutputStream().apply {
             write(headers.toByteArray(StandardCharsets.US_ASCII))
-            write(body)
+            if (body.isNotEmpty()) write(body)
             flush()
         }
     }
 
     companion object {
         private const val PROGRESS_INTERVAL_NANOS = 200_000_000L
+        private const val MAX_AUTH_BODY_BYTES = 512L
     }
 }
 

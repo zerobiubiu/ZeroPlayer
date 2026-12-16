@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Icon
@@ -33,8 +33,10 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.privateplayer.core.design.theme.PlaceholderPalettes
+import com.privateplayer.core.design.theme.PrismAmber
 import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.core.design.R
 import java.io.File
 import kotlin.math.absoluteValue
@@ -108,7 +110,7 @@ fun MediaThumbnail(
 
         if (isFavorite) {
             Surface(
-                color = Color.Black.copy(alpha = 0.45f),
+                color = Color.Black.copy(alpha = 0.60f),
                 shape = CircleShape,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -116,9 +118,9 @@ fun MediaThumbnail(
                     .size(24.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Favorite,
+                    imageVector = Icons.Filled.Favorite,
                     contentDescription = stringResource(R.string.design_favorite),
-                    tint = MaterialTheme.colorScheme.tertiary,
+                    tint = PrismAmber,
                     modifier = Modifier.padding(5.dp),
                 )
             }
@@ -134,7 +136,7 @@ fun MediaThumbnail(
             ) {
                 Text(
                     text = durationText,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.tabular(),
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                 )

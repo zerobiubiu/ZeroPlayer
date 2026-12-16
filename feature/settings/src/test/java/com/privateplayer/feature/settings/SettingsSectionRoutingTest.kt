@@ -10,7 +10,11 @@ class SettingsSectionRoutingTest {
     @Test
     fun `观看文件应用各自只包含相关入口`() {
         assertEquals(
-            listOf(listOf("playback", "subtitle", "gesture"), listOf("import", "storage"), listOf("appearance", "about")),
+            listOf(
+                listOf("playback", "subtitle", "gesture"),
+                listOf("import", "storage"),
+                listOf("appearance", "privacy", "about"),
+            ),
             SettingsSection.groups.map { (_, sections) -> sections.map { it.id } },
         )
     }
@@ -28,6 +32,7 @@ class SettingsSectionRoutingTest {
         assertEquals(SettingsSection.PLAYBACK, SettingsSection.fromId("playback"))
         assertEquals(SettingsSection.GESTURE, SettingsSection.fromId("gesture"))
         assertEquals(SettingsSection.APPEARANCE, SettingsSection.fromId("appearance"))
+        assertEquals(SettingsSection.PRIVACY, SettingsSection.fromId("privacy"))
         assertEquals(SettingsSection.STORAGE, SettingsSection.fromId("data"))
         assertEquals(SettingsSection.ABOUT, SettingsSection.fromId("about"))
         assertNull(SettingsSection.fromId("unknown"))

@@ -9,6 +9,8 @@ object Routes {
     const val SETTINGS_SECTION = "settings/{section}"
     fun settingsSection(section: String): String = "settings/$section"
 
+    const val TRASH = "trash"
+
     const val DETAIL = "detail/{mediaId}"
     fun detail(mediaId: Long): String = "detail/$mediaId"
 

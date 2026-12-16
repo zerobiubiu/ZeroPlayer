@@ -42,6 +42,12 @@ sealed interface HomeMessage {
     /** 已删除。 */
     data object Deleted : HomeMessage
 
+    /** 已移入回收站，可撤销。 */
+    data class Trashed(val ids: List<String>) : HomeMessage
+
+    /** 撤销结果。 */
+    data class RestoreDone(val restored: Int, val failed: Int) : HomeMessage
+
     /** 批量操作结果（F-41）：按成功/部分失败/全失败汇总。 */
     data class BatchDone(val result: BatchResult) : HomeMessage
 }
@@ -60,6 +66,12 @@ fun HomeMessage.labelRes(): Int = when (this) {
     HomeMessage.DeleteFailed -> R.string.home_delete_failed
     HomeMessage.DeleteTargetChanged -> R.string.home_delete_target_changed
     HomeMessage.Deleted -> R.string.home_deleted
+    is HomeMessage.Trashed -> R.string.home_trashed
+    is HomeMessage.RestoreDone -> when {
+        this.failed == 0 -> R.string.home_restore_done
+        this.restored == 0 -> R.string.home_restore_failed
+        else -> R.string.home_restore_partial
+    }
     is HomeMessage.BatchDone -> when {
         this.result.allSucceeded -> R.string.home_batch_result_all_success
         this.result.allFailed -> R.string.home_batch_result_all_failed
@@ -70,6 +82,8 @@ fun HomeMessage.labelRes(): Int = when (this) {
 /** 消息的格式化参数；批量结果按成功/失败数填充。 */
 fun HomeMessage.formatArgs(): Array<Any> = when (this) {
     is HomeMessage.UnsupportedFile -> arrayOf(name)
+    is HomeMessage.Trashed -> arrayOf(ids.size)
+    is HomeMessage.RestoreDone -> arrayOf(restored, failed)
     is HomeMessage.BatchDone -> when {
         result.allSucceeded -> arrayOf(result.succeeded.size)
         result.allFailed -> arrayOf(result.failed.size)
