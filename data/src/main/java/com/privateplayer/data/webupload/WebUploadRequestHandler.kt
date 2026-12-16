@@ -11,11 +11,16 @@ import com.privateplayer.data.mapper.failureKind
 import com.privateplayer.domain.model.ImportErrorKind
 import com.privateplayer.domain.model.ImportTaskState
 import com.privateplayer.domain.model.PrivateFileIdentity
+import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.repository.FileTreeEntry
+import com.privateplayer.domain.repository.FileTreeEntryChangedException
 import com.privateplayer.domain.repository.FileTreeRepository
 import com.privateplayer.domain.repository.ImportRepository
+import com.privateplayer.domain.repository.SettingsRepository
+import com.privateplayer.domain.repository.TrashRepository
 import com.privateplayer.domain.repository.WebTransferRecord
 import com.privateplayer.domain.repository.WebTransferState
+import com.privateplayer.domain.usecase.PlaybackStopper
 import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.File
@@ -49,11 +54,15 @@ internal class WebUploadRequestHandler(
     private val imports: ImportRepository,
     private val scheduler: ImportWorkScheduler,
     private val accessPin: String? = null,
+    private val trash: TrashRepository? = null,
+    private val settings: SettingsRepository? = null,
+    private val playbackStopper: PlaybackStopper? = null,
     private val onTransfer: (WebTransferRecord) -> Unit,
 ) {
     private val journal = WebUploadJournal(storage, tasks, scheduler)
     /** 实例级上传互斥，避免跨服务重启遗留状态或误报 409。 */
     private val uploading = AtomicBoolean(false)
+    private val authLimiter = AuthAttemptLimiter()
 
     /** 仅内存存活的一次性登录会话；服务停止后随处理器一起丢弃。 */
     private val sessions = ConcurrentHashMap.newKeySet<String>()
@@ -88,10 +97,13 @@ internal class WebUploadRequestHandler(
                     respond(
                         socket,
                         200,
-                        JSONObject()
-                            .put("initialPath", initialPath)
-                            .put("freeBytes", runCatching { storage.freeBytes() }.getOrDefault(-1L))
-                            .toString(),
+                        JSONObject(
+                            webConfigFields(
+                                initialPath = initialPath,
+                                freeBytes = runCatching { storage.freeBytes() }.getOrDefault(-1L),
+                                pinRequired = accessPin != null,
+                            ),
+                        ).toString(),
                     )
                 request.method == "GET" && path == "/api/files" ->
                     listFiles(socket, query["path"].orEmpty(), directoriesOnly = query["type"] == "directory")
@@ -111,7 +123,18 @@ internal class WebUploadRequestHandler(
                 }
                 request.method == "POST" && path == "/api/delete" -> {
                     withWebDeleteTarget(query) { targetPath, identity, isDirectory ->
-                        runBlocking { tree.delete(targetPath, identity, isDirectory) }
+                        runBlocking {
+                            val retention = settings?.observeSettings()?.first()?.storage?.trashRetention
+                            deleteWebEntry(
+                                targetPath = targetPath,
+                                identity = identity,
+                                isDirectory = isDirectory,
+                                tree = tree,
+                                trash = trash,
+                                retention = retention,
+                                playbackStopper = playbackStopper,
+                            )
+                        }
                     }
                     respond(socket, 200, JSONObject().put("ok", true).toString())
                 }
@@ -138,6 +161,8 @@ internal class WebUploadRequestHandler(
             runCatching { respond(socket, 400, jsonError(error.message ?: "请求参数无效")) }
         } catch (error: IllegalStateException) {
             runCatching { respond(socket, 409, jsonError(error.message ?: "操作冲突")) }
+        } catch (error: FileTreeEntryChangedException) {
+            runCatching { respond(socket, 409, jsonError(error.message ?: "文件或文件夹已变化，请重新选择后再删除")) }
         } catch (error: IOException) {
             runCatching { respond(socket, 500, jsonError(error.message ?: "文件传输失败")) }
         } catch (_: Exception) {
@@ -454,6 +479,11 @@ internal class WebUploadRequestHandler(
     }
 
     private fun handleAuth(socket: Socket, input: BufferedInputStream, request: LocalHttpRequest) {
+        val remoteIp = socket.inetAddress?.hostAddress ?: "unknown"
+        if (authLimiter.isLocked(remoteIp)) {
+            respondAuthPage(socket, 429, wrongPin = false, head = false, locked = true)
+            return
+        }
         val length = requestContentLength(request.headers["content-length"])
         if (length == null || length > MAX_AUTH_BODY_BYTES) {
             respondAuthPage(socket, 401, wrongPin = true, head = false)
@@ -467,16 +497,21 @@ internal class WebUploadRequestHandler(
             if (read == 0) continue
             offset += read
         }
-        val pin = runCatching {
+        val pin = normalizeAuthPin(runCatching {
             LocalHttpProtocol.queryParameters(String(bodyBytes, StandardCharsets.UTF_8))["pin"]
-        }.getOrNull()
+        }.getOrNull())
         val expected = accessPin
         val matched = pin != null && expected != null &&
             MessageDigest.isEqual(pin.toByteArray(StandardCharsets.UTF_8), expected.toByteArray(StandardCharsets.UTF_8))
         if (!matched) {
-            respondAuthPage(socket, 401, wrongPin = true, head = false)
+            if (authLimiter.recordFailure(remoteIp)) {
+                respondAuthPage(socket, 429, wrongPin = false, head = false, locked = true)
+            } else {
+                respondAuthPage(socket, 401, wrongPin = true, head = false)
+            }
             return
         }
+        authLimiter.recordSuccess(remoteIp)
         val token = UUID.randomUUID().toString()
         sessions += token
         val headers = "Set-Cookie: zp_session=$token; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400\r\n" +
@@ -484,8 +519,13 @@ internal class WebUploadRequestHandler(
         respond(socket, 303, ByteArray(0), "text/plain; charset=utf-8", extra = headers)
     }
 
-    private fun respondAuthPage(socket: Socket, code: Int, wrongPin: Boolean, head: Boolean) {
-        val error = if (wrongPin) """<p class="error" role="alert">口令不正确，请查看手机上的 6 位访问口令。</p>""" else ""
+    private fun respondAuthPage(socket: Socket, code: Int, wrongPin: Boolean, head: Boolean, locked: Boolean = false) {
+        val errorText = when {
+            locked -> "口令尝试次数过多，请 60 秒后重试。"
+            wrongPin -> "口令不正确，请查看手机上的 6 位访问口令。"
+            else -> null
+        }
+        val error = errorText?.let { """<p class="error" role="alert">$it</p>""" } ?: ""
         val html = """
             <!doctype html>
             <html lang="zh-CN">
@@ -517,7 +557,7 @@ internal class WebUploadRequestHandler(
                 $error
                 <form method="post" action="/auth">
                   <label for="pin">访问口令</label>
-                  <input id="pin" name="pin" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+                  <input id="pin" name="pin" type="text" inputmode="numeric" pattern="[0-9 ]{6,12}" maxlength="12"
                          autocomplete="one-time-code" autofocus required>
                   <button type="submit">继续</button>
                 </form>
@@ -528,6 +568,7 @@ internal class WebUploadRequestHandler(
         val bytes = html.toByteArray(StandardCharsets.UTF_8)
         respond(
             socket, code, if (head) ByteArray(0) else bytes, "text/html; charset=utf-8",
+            extra = if (code == 429) "Retry-After: 60\r\n" else "",
             csp = AUTH_PAGE_CSP, declaredLength = bytes.size.toLong(),
         )
     }
@@ -557,6 +598,92 @@ internal class WebUploadRequestHandler(
     companion object {
         private const val PROGRESS_INTERVAL_NANOS = 200_000_000L
         private const val MAX_AUTH_BODY_BYTES = 512L
+    }
+}
+
+internal fun normalizeAuthPin(raw: String?): String? = raw?.replace(" ", "")?.trim()
+
+internal fun webConfigFields(initialPath: String, freeBytes: Long, pinRequired: Boolean): Map<String, Any> =
+    linkedMapOf(
+        "initialPath" to initialPath,
+        "freeBytes" to freeBytes,
+        "pinRequired" to pinRequired,
+    )
+
+internal class AuthAttemptState {
+    var failures: Int = 0
+    var lockedUntilNanos: Long = 0L
+}
+
+/** 按客户端地址累计口令失败；连续失败达到阈值后锁定冷却，避免无限尝试。 */
+internal class AuthAttemptLimiter(
+    private val maxFailures: Int = 5,
+    private val lockNanos: Long = 60L * 1_000_000_000L,
+    private val clock: () -> Long = System::nanoTime,
+) {
+    private val attempts = ConcurrentHashMap<String, AuthAttemptState>()
+
+    fun isLocked(key: String): Boolean {
+        val state = attempts[key] ?: return false
+        synchronized(state) {
+            val lockedUntil = state.lockedUntilNanos
+            if (lockedUntil == 0L) return false
+            if (clock() < lockedUntil) return true
+            state.lockedUntilNanos = 0L
+            state.failures = 0
+            return false
+        }
+    }
+
+    /** 记录一次口令错误；返回记录后是否进入锁定。 */
+    fun recordFailure(key: String): Boolean {
+        val state = attempts.computeIfAbsent(key) { AuthAttemptState() }
+        synchronized(state) {
+            val now = clock()
+            if (state.lockedUntilNanos != 0L) {
+                if (now < state.lockedUntilNanos) return true
+                state.lockedUntilNanos = 0L
+                state.failures = 0
+            }
+            state.failures++
+            if (state.failures >= maxFailures) {
+                state.lockedUntilNanos = now + lockNanos
+                return true
+            }
+            return false
+        }
+    }
+
+    fun recordSuccess(key: String) {
+        attempts.remove(key)
+    }
+}
+
+internal suspend fun deleteWebEntry(
+    targetPath: String,
+    identity: PrivateFileIdentity,
+    isDirectory: Boolean,
+    tree: FileTreeRepository,
+    trash: TrashRepository?,
+    retention: TrashRetention?,
+    playbackStopper: PlaybackStopper?,
+) {
+    playbackStopper?.stopIfAffected(targetPath)
+    if (trash != null && retention != TrashRetention.IMMEDIATE) {
+        val parentPath = targetPath.substringBeforeLast('/', "")
+        val entry = tree.list(parentPath).firstOrNull {
+            it.path == targetPath && it.identity == identity && it.isDirectory == isDirectory
+        } ?: throw FileTreeEntryChangedException()
+        val result = trash.moveToTrash(listOf(entry))
+        if (targetPath in result.changedTargets) throw FileTreeEntryChangedException()
+        if (result.succeeded.isEmpty()) {
+            val reason = result.failed.firstOrNull { it.first == targetPath }?.second
+                ?: result.failed.firstOrNull()?.second
+            if (reason != null) throw IOException(reason)
+            throw FileNotFoundException("文件不存在")
+        }
+    } else {
+        tree.delete(targetPath, identity, isDirectory)
     }
 }
 

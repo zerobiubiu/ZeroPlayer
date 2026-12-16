@@ -9,11 +9,14 @@ import com.privateplayer.data.importer.ImportWorkScheduler
 import com.privateplayer.domain.model.ImportTaskState
 import com.privateplayer.domain.repository.FileTreeRepository
 import com.privateplayer.domain.repository.ImportRepository
+import com.privateplayer.domain.repository.SettingsRepository
+import com.privateplayer.domain.repository.TrashRepository
 import com.privateplayer.domain.repository.WebTransferRecord
 import com.privateplayer.domain.repository.WebTransferState
 import com.privateplayer.domain.repository.WebUploadController
 import com.privateplayer.domain.repository.WebUploadState
 import com.privateplayer.domain.repository.WebUploadStatus
+import com.privateplayer.domain.usecase.PlaybackStopper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,6 +43,9 @@ class WebUploadServiceController @Inject constructor(
     private val tree: FileTreeRepository,
     private val imports: ImportRepository,
     private val scheduler: ImportWorkScheduler,
+    private val trash: TrashRepository,
+    private val settings: SettingsRepository,
+    private val playbackStopper: PlaybackStopper,
 ) : WebUploadController {
     private val stateMutable = MutableStateFlow(WebUploadState())
     override val state: StateFlow<WebUploadState> = stateMutable.asStateFlow()
@@ -142,6 +148,9 @@ class WebUploadServiceController @Inject constructor(
             val handler = WebUploadRequestHandler(
                 context, directory, storage, tasks, tree, imports, scheduler,
                 accessPin = stateMutable.value.accessPin,
+                trash = trash,
+                settings = settings,
+                playbackStopper = playbackStopper,
             ) {
                 updateTransfer(expected, it)
             }

@@ -139,6 +139,7 @@ internal fun responseHeaders(
         409 -> "Conflict"
         411 -> "Length Required"
         416 -> "Range Not Satisfiable"
+        429 -> "Too Many Requests"
         503 -> "Service Unavailable"
         507 -> "Insufficient Storage"
         else -> "Internal Server Error"

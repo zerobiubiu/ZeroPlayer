@@ -143,5 +143,7 @@ internal class WebUploadJournal(
 
     companion object {
         private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        internal fun activeUploadIds(): Set<String> = active.toSet()
     }
 }

@@ -79,6 +79,12 @@ class HttpResponseSupportTest {
     }
 
     @Test
+    fun `429 响应状态短语为 Too Many Requests`() {
+        val headers = responseHeaders(429, "text/html; charset=utf-8", 0L)
+        assertTrue(headers.startsWith("HTTP/1.1 429 Too Many Requests\r\n"))
+    }
+
+    @Test
     fun `ASCII 回退名保留扩展名且不含非 ASCII 字符`() {
         assertEquals("download.mp4", asciiFallbackFileName("测试视频.mp4"))
         assertEquals("episode_01.mkv", asciiFallbackFileName("episode 01.mkv"))

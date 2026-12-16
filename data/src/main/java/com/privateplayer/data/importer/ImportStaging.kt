@@ -20,7 +20,7 @@ import java.util.UUID
 
 /** 网页上传文件保存在 files 而不是 cache，避免已接收任务被系统清理缓存时丢失。 */
 internal const val WEB_UPLOAD_DIRECTORY = "web-uploads"
-private const val LOCAL_IMPORT_DIRECTORY = "import-staging"
+internal const val LOCAL_IMPORT_DIRECTORY = "import-staging"
 private const val WEB_UPLOAD_SOURCE_PREFIX = "web-upload:"
 
 internal fun webUploadSource(taskId: String): String = "$WEB_UPLOAD_SOURCE_PREFIX$taskId"

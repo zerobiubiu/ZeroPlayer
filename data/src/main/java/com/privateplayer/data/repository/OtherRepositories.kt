@@ -11,7 +11,10 @@ import com.privateplayer.core.database.entity.PlaybackHistoryEntity
 import com.privateplayer.core.database.entity.PlaylistEntity
 import com.privateplayer.core.database.entity.PlaylistItemEntity
 import com.privateplayer.core.storage.PrivateStorage
+import com.privateplayer.data.importer.LOCAL_IMPORT_DIRECTORY
+import com.privateplayer.data.importer.WEB_UPLOAD_DIRECTORY
 import com.privateplayer.data.mapper.toDomain
+import com.privateplayer.data.webupload.WebUploadJournal
 import com.privateplayer.domain.model.Folder
 import com.privateplayer.domain.model.ImportTaskState
 import com.privateplayer.domain.model.Media
@@ -22,6 +25,7 @@ import com.privateplayer.domain.model.StorageUsage
 import com.privateplayer.domain.repository.FileTreeRepository
 import com.privateplayer.domain.repository.FolderRepository
 import com.privateplayer.domain.repository.PlaybackHistoryRepository
+import java.io.File
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -29,6 +33,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.UUID
 import com.privateplayer.domain.repository.ImageMemoryCacheCleaner
 import com.privateplayer.domain.repository.PlaylistRepository
 import com.privateplayer.domain.repository.StorageRepository
@@ -233,10 +238,18 @@ class StorageRepositoryImpl @Inject constructor(
             storage.ensureLayout()
             fileTreeRepository.requireDirectory("")
             val mediaBytes = storage.directoryBytes(storage.mediaRoot)
+            val sizes = storageUsageSizes(
+                thumbnailsRoot = storage.thumbnailsRoot,
+                subtitleUtf8CacheRoot = storage.subtitleUtf8CacheRoot,
+                temporaryRoot = storage.temporaryRoot,
+                importStagingRoot = storage.absoluteFile(LOCAL_IMPORT_DIRECTORY),
+                webUploadsRoot = storage.absoluteFile(WEB_UPLOAD_DIRECTORY),
+                measure = storage::directoryBytes,
+            )
             StorageUsage(
                 mediaBytes = mediaBytes,
-                thumbnailBytes = storage.directoryBytes(storage.thumbnailsRoot),
-                temporaryBytes = storage.directoryBytes(storage.temporaryRoot),
+                thumbnailBytes = sizes.thumbnailBytes,
+                temporaryBytes = sizes.temporaryBytes,
                 freeBytes = storage.freeBytes(),
                 mediaCount = count,
             )
@@ -262,52 +275,131 @@ class StorageRepositoryImpl @Inject constructor(
 
     override suspend fun clearTemporaryFiles(): OperationOutcome = withContext(ioDispatcher) {
         if (!storage.ensureLayout()) return@withContext OperationOutcome.Failure("无法打开临时目录")
-        val root = storage.temporaryRoot.toPath().toAbsolutePath().normalize()
-        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+        val temporaryRoot = storage.temporaryRoot.toPath().toAbsolutePath().normalize()
+        if (!Files.isDirectory(temporaryRoot, LinkOption.NOFOLLOW_LINKS)) {
             return@withContext OperationOutcome.Failure("临时目录不可用")
         }
-        val protected = importTaskDao.findNonTerminal().asSequence()
-            .filter { it.tempRelativePath.startsWith("${PrivateStorage.TEMPORARY_DIR}/") }
-            .map { storage.absoluteCacheFile(it.tempRelativePath).toPath().toAbsolutePath().normalize() }
-            .filter { it.startsWith(root) }
-            .flatMap { path -> sequenceOf(path, path.resolveSibling("${path.fileName}.ready")) }
-            .toSet()
-        var failed = false
-        try {
-            Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
-                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                    if (protected.none { it.startsWith(file) }) {
-                        try {
-                            Files.deleteIfExists(file)
-                        } catch (_: IOException) {
-                            failed = true
-                        }
-                    }
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun visitFileFailed(file: Path, error: IOException): FileVisitResult {
-                    failed = true
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult {
-                    if (error != null) failed = true
-                    if (dir != root && protected.none { it.startsWith(dir) }) {
-                        try {
-                            Files.deleteIfExists(dir)
-                        } catch (_: IOException) {
-                            failed = true
-                        }
-                    }
-                    return FileVisitResult.CONTINUE
-                }
-            })
-        } catch (_: IOException) {
-            failed = true
-        }
+        val importStagingRoot = storage.absoluteFile(LOCAL_IMPORT_DIRECTORY).toPath().toAbsolutePath().normalize()
+        val webUploadsRoot = storage.absoluteFile(WEB_UPLOAD_DIRECTORY).toPath().toAbsolutePath().normalize()
+        val pendingPaths = importTaskDao.findNonTerminal().map { it.tempRelativePath }
+        val protectedTemporary = protectedStagingPaths(
+            root = temporaryRoot,
+            relativePaths = pendingPaths,
+            prefix = "${PrivateStorage.TEMPORARY_DIR}/",
+            resolve = { storage.absoluteCacheFile(it).toPath() },
+        )
+        val protectedImportStaging = protectedStagingPaths(
+            root = importStagingRoot,
+            relativePaths = pendingPaths,
+            prefix = "$LOCAL_IMPORT_DIRECTORY/",
+            resolve = { storage.absoluteFile(it).toPath() },
+        )
+        val protectedWebUploads = protectedStagingPaths(
+            root = webUploadsRoot,
+            relativePaths = pendingPaths,
+            prefix = "$WEB_UPLOAD_DIRECTORY/",
+            resolve = { storage.absoluteFile(it).toPath() },
+        ) + protectedActiveWebUploadPaths(webUploadsRoot, WebUploadJournal.activeUploadIds())
+        var cleared = clearDirectoryWithProtection(temporaryRoot, protectedTemporary)
+        if (!clearDirectoryWithProtection(importStagingRoot, protectedImportStaging)) cleared = false
+        if (!clearDirectoryWithProtection(webUploadsRoot, protectedWebUploads)) cleared = false
         refresh.update { it + 1 }
-        if (failed) return@withContext OperationOutcome.Failure("部分临时文件无法清理")
+        if (!cleared) return@withContext OperationOutcome.Failure("部分临时文件无法清理")
         OperationOutcome.Success
     }
+}
+
+internal data class StorageUsageSizes(
+    val thumbnailBytes: Long,
+    val temporaryBytes: Long,
+)
+
+internal fun storageUsageSizes(
+    thumbnailsRoot: File,
+    subtitleUtf8CacheRoot: File,
+    temporaryRoot: File,
+    importStagingRoot: File,
+    webUploadsRoot: File,
+    measure: (File) -> Long,
+): StorageUsageSizes = StorageUsageSizes(
+    thumbnailBytes = measure(thumbnailsRoot) + measure(subtitleUtf8CacheRoot),
+    temporaryBytes = measure(temporaryRoot) + measure(importStagingRoot) + measure(webUploadsRoot),
+)
+
+/** 仅纳入对应暂存目录内、以指定前缀开头的任务暂存路径，并保护完成标记 `.ready`。 */
+internal fun protectedStagingPaths(
+    root: Path,
+    relativePaths: Iterable<String>,
+    prefix: String,
+    resolve: (String) -> Path,
+): Set<Path> {
+    val normalizedRoot = root.toAbsolutePath().normalize()
+    val result = linkedSetOf<Path>()
+    relativePaths.forEach { relative ->
+        if (!relative.startsWith(prefix)) return@forEach
+        val base = resolve(relative).toAbsolutePath().normalize()
+        val ready = base.resolveSibling("${base.fileName}.ready")
+        if (base.startsWith(normalizedRoot)) result.add(base)
+        if (ready.startsWith(normalizedRoot)) result.add(ready)
+    }
+    return result
+}
+
+/** 正在接收、尚未入库的网页上传只有日志与 `.part`，同样不能被临时清理删除。 */
+internal fun protectedActiveWebUploadPaths(root: Path, activeIds: Set<String>): Set<Path> {
+    val normalizedRoot = root.toAbsolutePath().normalize()
+    val result = linkedSetOf<Path>()
+    activeIds.forEach { id ->
+        if (runCatching { UUID.fromString(id).toString() }.getOrNull() != id) return@forEach
+        listOf("$id.part", "$id.part.ready", "$id.json", "$id.json.tmp").forEach { name ->
+            val path = normalizedRoot.resolve(name).normalize()
+            if (path.startsWith(normalizedRoot)) result.add(path)
+        }
+    }
+    return result
+}
+
+/** 清理目录内容但保留目录本身及受保护路径（含其父目录）；不存在视为成功，非目录视为失败。 */
+internal fun clearDirectoryWithProtection(root: Path, protected: Set<Path>): Boolean {
+    val normalizedRoot = root.toAbsolutePath().normalize()
+    if (Files.notExists(normalizedRoot, LinkOption.NOFOLLOW_LINKS)) return true
+    if (!Files.isDirectory(normalizedRoot, LinkOption.NOFOLLOW_LINKS)) return false
+    val guarded = protected
+        .map { it.toAbsolutePath().normalize() }
+        .filterTo(linkedSetOf()) { it.startsWith(normalizedRoot) }
+    var failed = false
+    try {
+        Files.walkFileTree(normalizedRoot, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (guarded.none { it.startsWith(file) }) {
+                    try {
+                        Files.deleteIfExists(file)
+                    } catch (_: IOException) {
+                        failed = true
+                    }
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, error: IOException): FileVisitResult {
+                failed = true
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult {
+                if (error != null) failed = true
+                if (dir != normalizedRoot && guarded.none { it.startsWith(dir) }) {
+                    try {
+                        Files.deleteIfExists(dir)
+                    } catch (_: IOException) {
+                        failed = true
+                    }
+                }
+                return FileVisitResult.CONTINUE
+            }
+        })
+    } catch (_: IOException) {
+        failed = true
+    }
+    return !failed
 }
