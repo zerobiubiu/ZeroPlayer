@@ -3,6 +3,7 @@ package com.privateplayer.data.webupload
 import com.privateplayer.domain.repository.WebUploadEndpoint
 import com.privateplayer.domain.repository.WebUploadNetwork
 import java.io.IOException
+import java.net.BindException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -32,10 +33,22 @@ class WebUploadListenersTest {
     }
 
     private fun assertCanBind(target: LanAddress, port: Int) {
-        ServerSocket().use {
-            it.reuseAddress = true
-            it.bind(InetSocketAddress(target.address, port))
+        // 关闭监听与对端连接后，Linux 内核可能短暂处于 FIN_WAIT_2，端口在收到对端 FIN 后才释放。
+        var lastFailure: BindException? = null
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            try {
+                ServerSocket().use {
+                    it.reuseAddress = true
+                    it.bind(InetSocketAddress(target.address, port))
+                }
+                return
+            } catch (error: BindException) {
+                lastFailure = error
+                Thread.sleep(20)
+            }
         }
+        throw lastFailure ?: AssertionError("端口 $port 未能释放")
     }
 
     private fun assertPeerClosed(client: Socket) {

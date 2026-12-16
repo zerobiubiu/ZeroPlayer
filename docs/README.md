@@ -79,6 +79,7 @@
 | [0045](changes/0045-modern-design-optimization.md) | 1.6.0 整体与 UI/UX 现代化：暗色播放域与播放操控、首页续播/双视图/底部操作栏/全局搜索、回收站与撤销、隐私与安全、Wi-Fi 二维码与访问口令、自适应双栏与共享轴转场 |
 | [0046](changes/0046-remove-home-continue-watching.md) | 1.6.1 移除首页顶部「继续观看」条带及相关数据接口，直接展示当前目录列表 |
 | [0047](changes/0047-landscape-player-fullscreen.md) | 1.6.2 横屏/非 Compact 宽度下播放页隐藏左侧导航轨，视频铺满窗口 |
+| [0048](changes/0048-web-listener-test-port-release.md) | 稳定 Web 上传监听端口释放测试：Linux 关闭连接短暂 `FIN_WAIT_2` 时等待端口释放后重试绑定 |
 
 ### troubleshooting/（长期可复现的问题）
 
