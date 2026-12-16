@@ -64,6 +64,13 @@ internal class MpvSubtitleStyle {
                 val marginPercent = 12 + style.verticalOffsetPercent.coerceIn(-10, 30)
                 mpv.setPropertyInt("sub-margin-y", (720.0 * marginPercent / 100).roundToInt())
             }
+            val outlineWidth = style.outlineWidth.coerceIn(0, 6)
+            if (before?.outlineWidth != style.outlineWidth) {
+                mpv.setPropertyDouble("sub-border-size", outlineWidth.toDouble())
+            }
+            if (before?.shadowEnabled != style.shadowEnabled) {
+                mpv.setPropertyDouble("sub-shadow-offset", if (style.shadowEnabled) 1.0 else 0.0)
+            }
             applied = style
         }
         if (strippedAss != strip) {

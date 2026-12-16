@@ -19,6 +19,9 @@ enum class HomeSortOption(@StringRes val labelRes: Int) {
     SIZE_DESC(R.string.option_home_sort_size_desc),
     SIZE_ASC(R.string.option_home_sort_size_asc),
     PROGRESS_DESC(R.string.option_home_sort_progress_desc),
+    DURATION_DESC(R.string.option_home_sort_duration_desc),
+    DURATION_ASC(R.string.option_home_sort_duration_asc),
+    LAST_PLAYED_DESC(R.string.option_home_sort_last_played_desc),
 }
 
 /** 首页文件列表视图模式。 */
@@ -132,6 +135,14 @@ object PlaybackSpeedLimits {
     const val MIN_TEMPORARY = 1.5f
 }
 
+/** 硬件解码策略。 */
+enum class HardwareDecoderMode(@StringRes val labelRes: Int) {
+    AUTO(R.string.option_hwdec_auto),
+    MEDIACODEC(R.string.option_hwdec_mediacodec),
+    MEDIACODEC_COPY(R.string.option_hwdec_mediacodec_copy),
+    SOFTWARE(R.string.option_hwdec_software),
+}
+
 /** 播放队列模式。 */
 enum class PlayMode(@StringRes val labelRes: Int) {
     SEQUENTIAL(R.string.option_play_mode_sequential),
@@ -156,6 +167,8 @@ data class PlaybackPreferences(
     val leaveAction: LeavePlayerAction = LeavePlayerAction.BACKGROUND_AUDIO,
     /** 默认队列播放模式。 */
     val playMode: PlayMode = PlayMode.SEQUENTIAL,
+    /** 解码模式策略。 */
+    val hardwareDecoderMode: HardwareDecoderMode = HardwareDecoderMode.AUTO,
 )
 
 /** 文本字幕显示偏好；默认保留 ASS 自带的排版，不改变位图字幕的字形。 */
@@ -169,6 +182,10 @@ data class SubtitlePreferences(
     /** 相对默认位置的画面高度百分比（-10～30），正值上移。 */
     val verticalOffsetPercent: Int = 0,
     val overrideAss: Boolean = false,
+    /** 文本字幕描边宽度（0～6）。 */
+    val outlineWidth: Int = 2,
+    /** 文本字幕阴影开关。 */
+    val shadowEnabled: Boolean = true,
 )
 
 /** 手势偏好。 */

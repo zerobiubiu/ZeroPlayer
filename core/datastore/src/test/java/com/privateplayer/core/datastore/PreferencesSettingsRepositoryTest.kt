@@ -1,10 +1,14 @@
 package com.privateplayer.core.datastore
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.okio.OkioStorage
+import androidx.datastore.preferences.core.PreferencesSerializer
 import com.privateplayer.domain.model.AppLockTimeout
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.HomeSortOption
 import com.privateplayer.domain.model.HomeViewMode
 import com.privateplayer.domain.model.LeavePlayerAction
+import com.privateplayer.domain.model.PlayMode
 import com.privateplayer.domain.model.PlaybackProgressMode
 import com.privateplayer.domain.model.PlayerOrientationMode
 import com.privateplayer.domain.model.SubtitleBackground
@@ -20,6 +24,8 @@ import java.nio.file.Files
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,9 +38,11 @@ class PreferencesSettingsRepositoryTest {
     fun `读写播放首页排序与快速拖动偏好可正确持久化`() = runTest {
         val dir = Files.createTempDirectory("datastore-test-").toFile()
         try {
-            val store = PreferenceDataStoreFactory.create(
+            val store = DataStoreFactory.create(
+                storage = OkioStorage(FileSystem.SYSTEM, PreferencesSerializer) {
+                    File(dir, "settings.preferences_pb").toOkioPath()
+                },
                 scope = backgroundScope,
-                produceFile = { File(dir, "settings.preferences_pb") },
             )
             val repository = PreferencesSettingsRepository(store)
 
@@ -49,9 +57,12 @@ class PreferencesSettingsRepositoryTest {
             assertEquals(AppLockTimeout.AFTER_1M, initial.privacy.appLockTimeout)
             assertEquals(TrashRetention.FOURTEEN_DAYS, initial.storage.trashRetention)
             assertFalse(initial.gesture.playbackGuideSeen)
+            assertEquals(PlayMode.SEQUENTIAL, initial.playback.playMode)
+            assertEquals(HardwareDecoderMode.AUTO, initial.playback.hardwareDecoderMode)
+            assertFalse(initial.import.wifiRequirePin)
 
             repository.setThemeMode(ThemeMode.DARK)
-            repository.setHomeSortOption(HomeSortOption.PROGRESS_DESC)
+            repository.setHomeSortOption(HomeSortOption.DURATION_DESC)
             repository.setFastSeekEnabled(true)
             repository.setPlaybackProgressMode(PlaybackProgressMode.RECORD_ONLY)
             repository.setDefaultAspect(VideoAspect.FILL)
@@ -59,6 +70,9 @@ class PreferencesSettingsRepositoryTest {
             repository.setHomeViewMode(HomeViewMode.THUMBNAIL)
             repository.setPlayerOrientationMode(PlayerOrientationMode.LANDSCAPE)
             repository.setLeavePlayerAction(LeavePlayerAction.PIP)
+            repository.setPlayMode(PlayMode.REPEAT_ONE)
+            repository.setHardwareDecoderMode(HardwareDecoderMode.SOFTWARE)
+            repository.setWifiRequirePin(true)
             repository.setSecureScreen(true)
             repository.setAppLockEnabled(true)
             repository.setAppLockTimeout(AppLockTimeout.AFTER_5M)
@@ -70,6 +84,9 @@ class PreferencesSettingsRepositoryTest {
             assertEquals(HomeViewMode.THUMBNAIL, updated.display.homeViewMode)
             assertEquals(PlayerOrientationMode.LANDSCAPE, updated.playback.orientationMode)
             assertEquals(LeavePlayerAction.PIP, updated.playback.leaveAction)
+            assertEquals(PlayMode.REPEAT_ONE, updated.playback.playMode)
+            assertEquals(HardwareDecoderMode.SOFTWARE, updated.playback.hardwareDecoderMode)
+            assertTrue(updated.import.wifiRequirePin)
             assertTrue(updated.privacy.secureScreen)
             assertTrue(updated.privacy.appLockEnabled)
             assertEquals(AppLockTimeout.AFTER_5M, updated.privacy.appLockTimeout)
@@ -77,7 +94,7 @@ class PreferencesSettingsRepositoryTest {
             assertEquals(TrashRetention.THIRTY_DAYS, updated.storage.trashRetention)
             assertTrue(updated.gesture.playbackGuideSeen)
             assertEquals(ThemeMode.DARK, updated.display.themeMode)
-            assertEquals(HomeSortOption.PROGRESS_DESC, updated.display.homeSortOption)
+            assertEquals(HomeSortOption.DURATION_DESC, updated.display.homeSortOption)
             assertTrue(updated.playback.fastSeekEnabled)
             assertEquals(PlaybackProgressMode.RECORD_ONLY, updated.playback.progressMode)
             assertEquals(VideoAspect.FILL, updated.playback.defaultAspect)
@@ -91,9 +108,11 @@ class PreferencesSettingsRepositoryTest {
     fun `重置字幕外观恢复样式默认值且保留同步步长`() = runTest {
         val dir = Files.createTempDirectory("datastore-sub-test-").toFile()
         try {
-            val store = PreferenceDataStoreFactory.create(
+            val store = DataStoreFactory.create(
+                storage = OkioStorage(FileSystem.SYSTEM, PreferencesSerializer) {
+                    File(dir, "subtitle.preferences_pb").toOkioPath()
+                },
                 scope = backgroundScope,
-                produceFile = { File(dir, "subtitle.preferences_pb") },
             )
             val repository = PreferencesSettingsRepository(store)
 
@@ -104,6 +123,8 @@ class PreferencesSettingsRepositoryTest {
             repository.setSubtitleBackground(SubtitleBackground.SOLID)
             repository.setSubtitleVerticalOffset(12)
             repository.setSubtitleOverrideAss(true)
+            repository.setSubtitleOutlineWidth(5)
+            repository.setSubtitleShadowEnabled(false)
             repository.setSubtitleDelayStep(250)
 
             repository.resetSubtitleAppearance()
@@ -117,6 +138,8 @@ class PreferencesSettingsRepositoryTest {
             assertEquals(defaults.background, sub.background)
             assertEquals(defaults.verticalOffsetPercent, sub.verticalOffsetPercent)
             assertEquals(defaults.overrideAss, sub.overrideAss)
+            assertEquals(defaults.outlineWidth, sub.outlineWidth)
+            assertEquals(defaults.shadowEnabled, sub.shadowEnabled)
             assertEquals(250, sub.delayStepMs)
         } finally {
             dir.deleteRecursively()

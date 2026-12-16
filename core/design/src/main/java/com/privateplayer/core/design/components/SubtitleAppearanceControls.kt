@@ -47,6 +47,8 @@ class SubtitleAppearanceActions(
     val verticalOffset: (Int) -> Unit,
     val overrideAss: (Boolean) -> Unit,
     val preview: ((SubtitlePreferences) -> Unit)? = null,
+    val outlineWidth: ((Int) -> Unit)? = null,
+    val shadowEnabled: ((Boolean) -> Unit)? = null,
 )
 
 @Composable
@@ -93,6 +95,28 @@ fun SubtitleAppearanceControls(
             },
             onCommit = actions.verticalOffset,
         )
+        actions.outlineWidth?.let { onOutlineCommit ->
+            SubtitlePercentRow(
+                title = stringResource(R.string.design_subtitle_outline_width),
+                value = prefs.outlineWidth,
+                range = 0..6,
+                default = 2,
+                step = 1,
+                label = { stringResource(R.string.design_subtitle_outline_value, it) },
+                onPreview = actions.preview?.let { preview ->
+                    { width -> preview(prefs.copy(outlineWidth = width)) }
+                },
+                onCommit = onOutlineCommit,
+            )
+        }
+        actions.shadowEnabled?.let { onShadowChange ->
+            SwitchRow(
+                title = stringResource(R.string.design_subtitle_shadow),
+                description = null,
+                checked = prefs.shadowEnabled,
+                onCheckedChange = onShadowChange,
+            )
+        }
         SwitchRow(
             stringResource(R.string.design_subtitle_override_ass),
             stringResource(R.string.design_subtitle_format_note),

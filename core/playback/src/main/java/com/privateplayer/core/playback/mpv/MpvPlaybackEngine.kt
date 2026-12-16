@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.Surface
 import com.privateplayer.core.playback.EngineMediaInfo
+import com.privateplayer.core.playback.MediaChapter
 import com.privateplayer.core.playback.MediaTrack
 import com.privateplayer.core.playback.PlaybackDiagnostics
 import com.privateplayer.core.playback.PlaybackEngine
@@ -12,6 +13,9 @@ import com.privateplayer.core.playback.PlaybackSnapshot
 import com.privateplayer.core.playback.PlaybackSource
 import com.privateplayer.core.playback.PlaybackStatus
 import com.privateplayer.core.playback.TrackKind
+import com.privateplayer.core.playback.VideoColorAdjustment
+import com.privateplayer.core.playback.VideoTransform
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.PlaybackSpeedLimits
 import com.privateplayer.domain.model.SubtitlePreferences
 import com.privateplayer.domain.model.VideoAspect
@@ -32,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * libmpv 播放引擎。只接受导入到应用私有目录的媒体与字幕。
@@ -47,11 +52,13 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
     private val _snapshot = MutableStateFlow(PlaybackSnapshot())
     private val _audioTracks = MutableStateFlow<List<MediaTrack>>(emptyList())
     private val _subtitleTracks = MutableStateFlow<List<MediaTrack>>(emptyList())
+    private val _chapters = MutableStateFlow<List<MediaChapter>>(emptyList())
     private val _events = MutableSharedFlow<PlaybackEvent>(extraBufferCapacity = 32)
 
     override val snapshot: StateFlow<PlaybackSnapshot> = _snapshot.asStateFlow()
     override val audioTracks: StateFlow<List<MediaTrack>> = _audioTracks.asStateFlow()
     override val subtitleTracks: StateFlow<List<MediaTrack>> = _subtitleTracks.asStateFlow()
+    override val chapters: StateFlow<List<MediaChapter>> = _chapters.asStateFlow()
     override val events: Flow<PlaybackEvent> = _events.asSharedFlow()
     override val backendLabel: String = "libmpv"
 
@@ -77,6 +84,11 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
     private var requestedAspect = VideoAspect.FIT
     private var requestedSubtitleDelayMs = 0L
     private var requestedSubtitleStyle = SubtitlePreferences()
+    private var requestedHwdecMode = HardwareDecoderMode.AUTO
+    private var requestedAudioDelayMs = 0L
+    private var requestedTransform = VideoTransform()
+    private var requestedColor = VideoColorAdjustment()
+    private var requestedDeinterlace = false
     private lateinit var subtitleStyle: MpvSubtitleStyle
     private var scaletempoActive = false
     private var scaletempoUnloadJob: Job? = null
@@ -194,6 +206,10 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                     instance.setPropertyDouble("speed", requestedSpeed.toDouble())
                     instance.setPropertyDouble("volume", requestedVolume.toDouble() * 100.0)
                     instance.setPropertyDouble("sub-delay", requestedSubtitleDelayMs / 1000.0)
+                    instance.setPropertyDouble("audio-delay", requestedAudioDelayMs / 1000.0)
+                    applyVideoTransform(instance, requestedTransform)
+                    applyVideoColor(instance, requestedColor)
+                    instance.setPropertyString("deinterlace", if (requestedDeinterlace) "yes" else "no")
                     subtitleStyle = MpvSubtitleStyle()
                     subtitleStyle.apply(instance, requestedSubtitleStyle, null)
                     applyAspect(instance, requestedAspect)
@@ -285,11 +301,20 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         val instance = player ?: return@synchronized PlaybackDiagnostics()
         try {
             PlaybackDiagnostics(
-                engineVersion = instance.getPropertyString("mpv-version"),
-                hwdecCurrent = instance.getPropertyString("hwdec-current"),
-                videoDecoder = instance.getPropertyString("current-tracks/video/decoder"),
-                videoCodec = instance.getPropertyString("current-tracks/video/codec"),
-                audioCodec = instance.getPropertyString("current-tracks/audio/codec"),
+                engineVersion = safePropertyString(instance, "mpv-version"),
+                hwdecCurrent = safePropertyString(instance, "hwdec-current"),
+                videoDecoder = safePropertyString(instance, "current-tracks/video/decoder"),
+                videoCodec = safePropertyString(instance, "current-tracks/video/codec"),
+                audioCodec = safePropertyString(instance, "current-tracks/audio/codec"),
+                videoFps = safePropertyDouble(instance, "estimated-vf-fps")
+                    ?: safePropertyDouble(instance, "container-fps"),
+                frameDropCount = safePropertyInt(instance, "frame-drop-count"),
+                pixelFormat = safePropertyString(instance, "video-params/pixelformat"),
+                videoBitrate = safePropertyDouble(instance, "video-bitrate")?.toLong()?.takeIf { it > 0L },
+                audioSampleRate = safePropertyInt(instance, "audio-params/samplerate"),
+                audioChannels = safePropertyInt(instance, "audio-params/channel-count"),
+                width = safePropertyInt(instance, "video-params/w"),
+                height = safePropertyInt(instance, "video-params/h"),
             )
         } catch (error: Exception) {
             failLocked("读取 libmpv 诊断失败：${error.detail()}")
@@ -330,8 +355,14 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                 observedPaused = true
                 observedEof = false
                 lastProgressEmitAt = 0L
+                requestedAudioDelayMs = 0L
                 _audioTracks.value = emptyList()
                 _subtitleTracks.value = emptyList()
+                _chapters.value = emptyList()
+                instance.setPropertyDouble("audio-delay", 0.0)
+                instance.setPropertyString("secondary-sid", "no")
+                instance.setPropertyString("ab-loop-a", "no")
+                instance.setPropertyString("ab-loop-b", "no")
                 _snapshot.value = _snapshot.value.copy(
                     status = PlaybackStatus.LOADING,
                     mediaId = source.mediaId,
@@ -428,6 +459,7 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
             lastProgressEmitAt = 0L
             _audioTracks.value = emptyList()
             _subtitleTracks.value = emptyList()
+            _chapters.value = emptyList()
             _snapshot.value = _snapshot.value.copy(
                 status = PlaybackStatus.IDLE,
                 mediaId = null,
@@ -484,7 +516,7 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
     override fun setVolume(volume: Float) {
         synchronized(lock) {
             if (released || !volume.isFinite()) return
-            requestedVolume = volume.coerceIn(0f, 1f)
+            requestedVolume = volume.coerceIn(0f, 2f)
             player?.let { instance ->
                 nativeActionLocked("设置音量") { instance.setPropertyDouble("volume", requestedVolume.toDouble() * 100.0) }
             }
@@ -549,6 +581,128 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         }
     }
 
+    override fun setHardwareDecoderMode(mode: HardwareDecoderMode) {
+        synchronized(lock) {
+            if (released) return
+            requestedHwdecMode = mode
+            player?.let { current ->
+                nativeActionLocked("切换解码模式") {
+                    current.setPropertyString("hwdec", hwdecOptionValue(mode))
+                }
+            }
+        }
+    }
+
+    override fun setAudioDelay(delayMs: Long) {
+        synchronized(lock) {
+            if (released) return
+            val clamped = delayMs.coerceIn(-5_000L, 5_000L)
+            requestedAudioDelayMs = clamped
+            player?.let { instance ->
+                nativeActionLocked("设置音频延迟") {
+                    instance.setPropertyDouble("audio-delay", clamped / 1000.0)
+                }
+            }
+        }
+    }
+
+    override fun selectSecondarySubtitleTrack(trackId: String?) {
+        synchronized(lock) {
+            if (released || !fileLoaded) return
+            val instance = player ?: return
+            if (trackId != null && _subtitleTracks.value.none { it.id == trackId }) {
+                _events.tryEmit(PlaybackEvent.Failed("轨道不存在：$trackId"))
+                return
+            }
+            nativeActionLocked("切换副字幕轨道") {
+                instance.setPropertyString("secondary-sid", trackId ?: "no")
+            }
+        }
+    }
+
+    override fun setVideoTransform(transform: VideoTransform) {
+        synchronized(lock) {
+            if (released) return
+            requestedTransform = transform
+            player?.let { instance ->
+                nativeActionLocked("设置画面变换") {
+                    applyVideoTransform(instance, transform)
+                }
+            }
+        }
+    }
+
+    override fun setVideoColor(adjustment: VideoColorAdjustment) {
+        synchronized(lock) {
+            if (released) return
+            requestedColor = adjustment
+            player?.let { instance ->
+                nativeActionLocked("设置画面色彩") {
+                    applyVideoColor(instance, adjustment)
+                }
+            }
+        }
+    }
+
+    override fun setDeinterlace(enabled: Boolean) {
+        synchronized(lock) {
+            if (released) return
+            requestedDeinterlace = enabled
+            player?.let { instance ->
+                nativeActionLocked("设置去隔行") {
+                    instance.setPropertyString("deinterlace", if (enabled) "yes" else "no")
+                }
+            }
+        }
+    }
+
+    override fun setAbLoop(aMs: Long?, bMs: Long?) {
+        synchronized(lock) {
+            if (released) return
+            player?.let { instance ->
+                nativeActionLocked("设置 A-B 循环") {
+                    instance.setPropertyString("ab-loop-a", abLoopPropertyValue(aMs))
+                    instance.setPropertyString("ab-loop-b", abLoopPropertyValue(bMs))
+                }
+            }
+        }
+    }
+
+    override fun stepFrame(forward: Boolean) {
+        synchronized(lock) {
+            if (released) return
+            val instance = player ?: return
+            nativeActionLocked("逐帧步进") {
+                instance.command(arrayOf(if (forward) "frame-step" else "frame-back-step"))
+            }
+        }
+    }
+
+    override suspend fun captureScreenshot(outputPath: String, includeSubtitles: Boolean): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                synchronized(lock) {
+                    check(!released) { "播放引擎已释放" }
+                    val instance = checkNotNull(player) { "播放引擎尚未初始化" }
+                    val output = File(outputPath)
+                    output.parentFile?.let { parent ->
+                        if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+                            error("无法创建截图目录：${parent.path}")
+                        }
+                    }
+                    instance.command(
+                        arrayOf("screenshot-to-file", outputPath, if (includeSubtitles) "subtitles" else "video"),
+                    )
+                    check(output.isFile && output.length() > 0L) { "截图文件未生成：$outputPath" }
+                    Result.success(outputPath)
+                }
+            } catch (error: Exception) {
+                Result.failure<String>(error)
+            } catch (error: LinkageError) {
+                Result.failure<String>(error)
+            }
+        }
+
     override suspend fun mediaInfo(): EngineMediaInfo? = synchronized(lock) {
         val instance = player ?: return@synchronized null
         if (!fileLoaded) return@synchronized null
@@ -597,6 +751,7 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                     fileLoaded = false
                     _audioTracks.value = emptyList()
                     _subtitleTracks.value = emptyList()
+                    _chapters.value = emptyList()
                     _snapshot.value = PlaybackSnapshot()
                     current
                 }
@@ -619,8 +774,9 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
             "vo" to "gpu",
             "gpu-context" to "android",
             "opengl-es" to "yes",
-            "hwdec" to "mediacodec,mediacodec-copy",
+            "hwdec" to hwdecOptionValue(requestedHwdecMode),
             "hwdec-codecs" to "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1",
+            "volume-max" to "200",
             "ao" to "audiotrack,opensles",
             // 移动端私有本地文件不需要 200MiB 桌面默认缓存，收敛到 32+16MiB 降低后台 LMK 风险。
             "demuxer-max-bytes" to "32MiB",
@@ -651,6 +807,8 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
             "track-list" to format.MPV_FORMAT_NONE,
             "aid" to format.MPV_FORMAT_STRING,
             "sid" to format.MPV_FORMAT_STRING,
+            "secondary-sid" to format.MPV_FORMAT_STRING,
+            "chapter-list" to format.MPV_FORMAT_NONE,
         ).forEach { (name, type) -> instance.observeProperty(name, type) }
     }
 
@@ -737,7 +895,12 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
             else -> MessageImpact.NONE
         }
         is NativeMessage.Property -> when (message.name) {
-            "track-list", "aid", "sid" -> if (fileLoaded) MessageImpact.TRACKS else MessageImpact.NONE
+            "track-list", "aid", "sid", "secondary-sid" ->
+                if (fileLoaded) MessageImpact.TRACKS else MessageImpact.NONE
+            "chapter-list" -> {
+                if (fileLoaded) refreshChaptersLocked(instance)
+                MessageImpact.NONE
+            }
             "time-pos" -> {
                 val pos = (message.value as? Double).milliseconds()
                 if (pos != null && pos != observedPositionMs) {
@@ -824,6 +987,7 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         playbackRestarted = false
         _audioTracks.value = emptyList()
         _subtitleTracks.value = emptyList()
+        _chapters.value = emptyList()
         when (event.reason) {
             END_FILE_EOF -> {
                 val current = _snapshot.value
@@ -880,6 +1044,7 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         local.subtitles.forEach { instance.command(arrayOf("sub-add", it, "auto")) }
         instance.setPropertyBoolean("pause", desiredPaused)
         refreshTracksLocked(instance)
+        refreshChaptersLocked(instance)
         refreshSnapshotLocked(instance)
     }
 
@@ -941,6 +1106,8 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
     private fun refreshTracksLocked(instance: MPVLib) {
         val previousAudio = _audioTracks.value.firstOrNull { it.isDefault }?.id
         val previousSubtitle = _subtitleTracks.value.firstOrNull { it.isDefault }?.id
+        val secondarySid = instance.getPropertyString("secondary-sid")
+            ?.takeIf { it != "no" && it != "auto" && it.isNotBlank() }
         val audio = mutableListOf<MediaTrack>()
         val subtitles = mutableListOf<MediaTrack>()
         val count = instance.getPropertyInt("track-list/count") ?: 0
@@ -960,6 +1127,12 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                 codec = instance.getPropertyString("$prefix/codec"),
                 isDefault = instance.getPropertyBoolean("$prefix/selected") == true,
                 externalFileName = external,
+                channelCount = if (type == "audio") {
+                    instance.getPropertyInt("$prefix/demux-channel-count")?.takeIf { it > 0 }
+                } else {
+                    null
+                },
+                isSecondary = type == "sub" && id == secondarySid,
             )
             if (type == "audio") audio.add(track) else subtitles.add(track)
         }
@@ -989,6 +1162,36 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                 instance.setPropertyString(property, trackId ?: "no")
             }
         }
+    }
+
+    private fun refreshChaptersLocked(instance: MPVLib) {
+        val count = (instance.getPropertyInt("chapter-list/count") ?: 0).coerceAtLeast(0)
+        _chapters.value = List(count) { index ->
+            val title = instance.getPropertyString("chapter-list/$index/title")
+                ?.takeIf { it.isNotBlank() }
+                ?: "Chapter ${index + 1}"
+            val startMs = instance.getPropertyDouble("chapter-list/$index/time")
+                ?.let { ((it * 1000.0).toLong()).coerceAtLeast(0L) }
+                ?: 0L
+            MediaChapter(index = index, title = title, startMs = startMs)
+        }
+    }
+
+    private fun applyVideoTransform(instance: MPVLib, transform: VideoTransform) {
+        instance.setPropertyDouble("video-zoom", transform.zoom.coerceIn(-0.5f, 3.0f).toDouble())
+        instance.setPropertyDouble("video-pan-x", transform.panX.coerceIn(-0.5f, 0.5f).toDouble())
+        instance.setPropertyDouble("video-pan-y", transform.panY.coerceIn(-0.5f, 0.5f).toDouble())
+        instance.setPropertyInt(
+            "video-rotate",
+            ((transform.rotateDegrees % 360) + 360) % 360,
+        )
+        instance.setPropertyString("vf", if (transform.mirrorHorizontal) "hflip" else "")
+    }
+
+    private fun applyVideoColor(instance: MPVLib, adjustment: VideoColorAdjustment) {
+        instance.setPropertyDouble("brightness", adjustment.brightness.coerceIn(-100, 100).toDouble())
+        instance.setPropertyDouble("contrast", adjustment.contrast.coerceIn(-100, 100).toDouble())
+        instance.setPropertyDouble("saturation", adjustment.saturation.coerceIn(-100, 100).toDouble())
     }
 
     private fun applyAspect(instance: MPVLib, aspect: VideoAspect) {
@@ -1024,6 +1227,7 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         playbackRestarted = false
         _audioTracks.value = emptyList()
         _subtitleTracks.value = emptyList()
+        _chapters.value = emptyList()
         try {
             player?.command(arrayOf("stop"))
         } catch (_: Exception) {
@@ -1047,6 +1251,30 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         desiredPaused = true
         _snapshot.value = _snapshot.value.copy(status = PlaybackStatus.ERROR, errorMessage = message, playWhenReady = false)
         _events.tryEmit(PlaybackEvent.Failed(message))
+    }
+
+    private fun safePropertyString(instance: MPVLib, property: String): String? = try {
+        instance.getPropertyString(property)
+    } catch (_: Exception) {
+        null
+    } catch (_: LinkageError) {
+        null
+    }
+
+    private fun safePropertyInt(instance: MPVLib, property: String): Int? = try {
+        instance.getPropertyInt(property)
+    } catch (_: Exception) {
+        null
+    } catch (_: LinkageError) {
+        null
+    }
+
+    private fun safePropertyDouble(instance: MPVLib, property: String): Double? = try {
+        instance.getPropertyDouble(property)
+    } catch (_: Exception) {
+        null
+    } catch (_: LinkageError) {
+        null
     }
 
     private fun Double?.milliseconds(): Long? = this
@@ -1089,3 +1317,13 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         const val SUBTITLE_UTF8_CACHE_DIR = "subtitles-utf8"
     }
 }
+
+internal fun hwdecOptionValue(mode: HardwareDecoderMode): String = when (mode) {
+    HardwareDecoderMode.AUTO -> "mediacodec,mediacodec-copy"
+    HardwareDecoderMode.MEDIACODEC -> "mediacodec"
+    HardwareDecoderMode.MEDIACODEC_COPY -> "mediacodec-copy"
+    HardwareDecoderMode.SOFTWARE -> "no"
+}
+
+internal fun abLoopPropertyValue(ms: Long?): String =
+    if (ms == null) "no" else (ms.coerceAtLeast(0L) / 1000.0).toString()

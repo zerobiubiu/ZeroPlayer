@@ -52,6 +52,9 @@
     <string name="design_subtitle_decrease">减小%1$s</string>
     <string name="design_subtitle_increase">增大%1$s</string>
     <string name="design_subtitle_override_ass">覆盖 ASS 字幕样式</string>
+    <string name="design_subtitle_outline_width">描边粗细</string>
+    <string name="design_subtitle_outline_value">%1$d</string>
+    <string name="design_subtitle_shadow">字幕阴影</string>
     <string name="design_subtitle_format_note">关闭时保留 ASS 原样式；图像字幕不能更改字体或颜色。</string>
 
     <!-- 导入设置：设置页与 Wi-Fi 面板共用同一文案，保证同名设置只有一种叫法（F-10）。 -->

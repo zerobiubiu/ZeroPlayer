@@ -169,6 +169,12 @@ interface SettingsRepository {
     suspend fun setPlayMode(mode: com.privateplayer.domain.model.PlayMode) {}
 
     suspend fun setWifiRequirePin(enabled: Boolean) {}
+
+    suspend fun setHardwareDecoderMode(mode: com.privateplayer.domain.model.HardwareDecoderMode) {}
+
+    suspend fun setSubtitleOutlineWidth(width: Int) {}
+
+    suspend fun setSubtitleShadowEnabled(enabled: Boolean) {}
 }
 
 /** 导入队列。任务持久化后交给 WorkManager 执行，进程被杀后可恢复。 */
@@ -182,6 +188,12 @@ interface ImportRepository {
         folderId: Long? = null,
         targetDirectory: String = "",
     ): ImportEnqueueResult
+
+    /** 递归导入 SAF 文件夹树，保留相对子目录结构。 */
+    suspend fun enqueueDirectory(
+        treeUri: String,
+        targetDirectory: String = "",
+    ): ImportEnqueueResult = ImportEnqueueResult(emptyList(), emptyList(), emptyList())
 
     /** 系统打开或分享的来源；MIME 仅用于来源未提供类型时的识别。 */
     suspend fun enqueueExternal(

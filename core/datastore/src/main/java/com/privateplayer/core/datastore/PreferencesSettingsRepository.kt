@@ -14,6 +14,7 @@ import com.privateplayer.domain.model.AppLockTimeout
 import com.privateplayer.domain.model.AppSettings
 import com.privateplayer.domain.model.DisplayPreferences
 import com.privateplayer.domain.model.GesturePreferences
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.HomeSortOption
 import com.privateplayer.domain.model.HomeViewMode
 import com.privateplayer.domain.model.ImportPreferences
@@ -84,6 +85,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
                     orientationMode = prefs[Keys.ORIENTATION_MODE].toEnum(playbackDefaults.orientationMode),
                     leaveAction = prefs[Keys.LEAVE_ACTION].toEnum(playbackDefaults.leaveAction),
                     playMode = prefs[Keys.PLAY_MODE].toEnum(playbackDefaults.playMode),
+                    hardwareDecoderMode = prefs[Keys.HARDWARE_DECODER_MODE].toEnum(playbackDefaults.hardwareDecoderMode),
                 ),
                 subtitle = prefs.subtitlePreferences(),
                 gesture = GesturePreferences(
@@ -126,6 +128,8 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         fontStyle = typedValue(Keys.SUBTITLE_FONT_STYLE).toEnum(subtitleDefaults.fontStyle),
         verticalOffsetPercent = typedValue(Keys.SUBTITLE_VERTICAL_OFFSET)?.boundedOffset() ?: subtitleDefaults.verticalOffsetPercent,
         overrideAss = typedValue(Keys.SUBTITLE_OVERRIDE_ASS) ?: subtitleDefaults.overrideAss,
+        outlineWidth = typedValue(Keys.SUBTITLE_OUTLINE_WIDTH)?.boundedOutlineWidth() ?: subtitleDefaults.outlineWidth,
+        shadowEnabled = typedValue(Keys.SUBTITLE_SHADOW_ENABLED) ?: subtitleDefaults.shadowEnabled,
     )
 
     // 同名旧键即便类型不对，也只回退这一项，不中断整个设置流。
@@ -137,6 +141,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
     private fun Float.boundedFontScale() = if (isFinite()) coerceIn(0.6f, 2.0f) else subtitleDefaults.fontSizeScale
     private fun Int.boundedDelayStep() = coerceIn(50, 1000)
     private fun Int.boundedOffset() = coerceIn(-10, 30)
+    private fun Int.boundedOutlineWidth() = coerceIn(0, 6)
 
     private fun Preferences.playbackSpeed(key: Preferences.Key<Float>, minimum: Float, fallback: Float): Float {
         val speed = typedValue(key) ?: return fallback
@@ -229,6 +234,8 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
             it[Keys.SUBTITLE_BACKGROUND] = subtitleDefaults.background.name
             it[Keys.SUBTITLE_VERTICAL_OFFSET] = subtitleDefaults.verticalOffsetPercent
             it[Keys.SUBTITLE_OVERRIDE_ASS] = subtitleDefaults.overrideAss
+            it[Keys.SUBTITLE_OUTLINE_WIDTH] = subtitleDefaults.outlineWidth
+            it[Keys.SUBTITLE_SHADOW_ENABLED] = subtitleDefaults.shadowEnabled
         }
     }
 
@@ -304,6 +311,18 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         store.edit { it[Keys.IMPORT_WIFI_REQUIRE_PIN] = enabled }
     }
 
+    override suspend fun setHardwareDecoderMode(mode: HardwareDecoderMode) {
+        store.edit { it[Keys.HARDWARE_DECODER_MODE] = mode.name }
+    }
+
+    override suspend fun setSubtitleOutlineWidth(width: Int) {
+        store.edit { it[Keys.SUBTITLE_OUTLINE_WIDTH] = width.boundedOutlineWidth() }
+    }
+
+    override suspend fun setSubtitleShadowEnabled(enabled: Boolean) {
+        store.edit { it[Keys.SUBTITLE_SHADOW_ENABLED] = enabled }
+    }
+
     private inline fun <reified T : Enum<T>> String?.toEnum(default: T): T {
         if (this == null) return default
         return enumEntries<T>().firstOrNull { it.name == this } ?: default
@@ -325,6 +344,7 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         val ORIENTATION_MODE = stringPreferencesKey("player_orientation_mode")
         val LEAVE_ACTION = stringPreferencesKey("leave_player_action")
         val PLAY_MODE = stringPreferencesKey("playback_play_mode")
+        val HARDWARE_DECODER_MODE = stringPreferencesKey("playback_hwdec_mode")
 
         val SUBTITLE_FONT_SCALE = floatPreferencesKey("subtitle_font_scale")
         val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
@@ -334,6 +354,8 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         val SUBTITLE_FONT_STYLE = stringPreferencesKey("subtitle_font_style")
         val SUBTITLE_VERTICAL_OFFSET = intPreferencesKey("subtitle_vertical_offset_percent")
         val SUBTITLE_OVERRIDE_ASS = booleanPreferencesKey("subtitle_override_ass")
+        val SUBTITLE_OUTLINE_WIDTH = intPreferencesKey("subtitle_outline_width")
+        val SUBTITLE_SHADOW_ENABLED = booleanPreferencesKey("subtitle_shadow_enabled")
 
         val GESTURE_BRIGHTNESS = booleanPreferencesKey("gesture_brightness")
         val GESTURE_VOLUME = booleanPreferencesKey("gesture_volume")

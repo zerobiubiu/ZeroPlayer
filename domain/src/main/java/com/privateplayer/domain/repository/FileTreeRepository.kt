@@ -19,6 +19,7 @@ data class FileTreeEntry(
     val durationMs: Long = 0L,
     val playbackPositionMs: Long = 0L,
     val isFavorite: Boolean = false,
+    val lastPlayedAt: Long? = null,
 )
 
 class FileTreeEntryChangedException(cause: Throwable? = null) :

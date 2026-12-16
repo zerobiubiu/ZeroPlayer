@@ -1,7 +1,10 @@
 package com.privateplayer.core.playback
 
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.SubtitlePreferences
 import com.privateplayer.domain.model.VideoAspect
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** 播放状态机。任何时刻只有一个状态。 */
 enum class PlaybackStatus {
@@ -43,7 +46,52 @@ data class MediaTrack(
     val isDefault: Boolean,
     /** 原生轨道实际对应的外挂文件名；内嵌轨道为 null，不暴露私有绝对路径。 */
     val externalFileName: String? = null,
+    /** 音轨声道数（未知为 null）。 */
+    val channelCount: Int? = null,
+    /** 是否被选为双字幕中的副字幕轨。 */
+    val isSecondary: Boolean = false,
 )
+
+/** 视频内嵌章节。 */
+data class MediaChapter(
+    val index: Int,
+    val title: String,
+    val startMs: Long,
+)
+
+/** 画面几何变换参数。 */
+data class VideoTransform(
+    /** libmpv video-zoom（0 为原始大小，正值放大，负值缩小）。 */
+    val zoom: Float = 0f,
+    /** libmpv video-pan-x（-0.5..0.5）。 */
+    val panX: Float = 0f,
+    /** libmpv video-pan-y（-0.5..0.5）。 */
+    val panY: Float = 0f,
+    /** 画面顺时针旋转角度（0 / 90 / 180 / 270）。 */
+    val rotateDegrees: Int = 0,
+    /** 水平镜像开关。 */
+    val mirrorHorizontal: Boolean = false,
+) {
+    val isDefault: Boolean
+        get() = zoom == 0f && panX == 0f && panY == 0f && rotateDegrees == 0 && !mirrorHorizontal
+}
+
+/** 画面色彩调节参数（-100..100，0 为默认）。 */
+data class VideoColorAdjustment(
+    val brightness: Int = 0,
+    val contrast: Int = 0,
+    val saturation: Int = 0,
+) {
+    val isDefault: Boolean get() = brightness == 0 && contrast == 0 && saturation == 0
+}
+
+/** A-B 区间循环状态。 */
+data class AbLoopState(
+    val pointAMs: Long? = null,
+    val pointBMs: Long? = null,
+) {
+    val isActive: Boolean get() = pointAMs != null && pointBMs != null
+}
 
 /** 引擎解析出的真实媒体信息；与导入时的探测快照可能不同。 */
 data class EngineMediaInfo(
@@ -63,6 +111,14 @@ data class PlaybackDiagnostics(
     val videoDecoder: String? = null,
     val videoCodec: String? = null,
     val audioCodec: String? = null,
+    val videoFps: Double? = null,
+    val frameDropCount: Int? = null,
+    val pixelFormat: String? = null,
+    val videoBitrate: Long? = null,
+    val audioSampleRate: Int? = null,
+    val audioChannels: Int? = null,
+    val width: Int? = null,
+    val height: Int? = null,
 )
 
 /** 播放事件，用于“自动下一集”、错误提示等一次性动作。 */
@@ -103,6 +159,8 @@ interface PlaybackEngine {
     val audioTracks: kotlinx.coroutines.flow.StateFlow<List<MediaTrack>>
 
     val subtitleTracks: kotlinx.coroutines.flow.StateFlow<List<MediaTrack>>
+
+    val chapters: StateFlow<List<MediaChapter>> get() = EmptyChapters
 
     val events: kotlinx.coroutines.flow.Flow<PlaybackEvent>
 
@@ -154,7 +212,37 @@ interface PlaybackEngine {
 
     fun setAspect(aspect: VideoAspect)
 
+    /** 运行时切换硬解/软解策略。 */
+    fun setHardwareDecoderMode(mode: HardwareDecoderMode) {}
+
+    /** 音频同步偏移（毫秒，正值延后）。 */
+    fun setAudioDelay(delayMs: Long) {}
+
+    /** 切换副字幕轨道（双字幕）；null 表示关闭副字幕。 */
+    fun selectSecondarySubtitleTrack(trackId: String?) {}
+
+    /** 应用画面缩放、平移、旋转与水平镜像。 */
+    fun setVideoTransform(transform: VideoTransform) {}
+
+    /** 应用画面亮度、对比度与饱和度调节。 */
+    fun setVideoColor(adjustment: VideoColorAdjustment) {}
+
+    /** 开启或关闭去隔行滤镜。 */
+    fun setDeinterlace(enabled: Boolean) {}
+
+    /** 设置或清除 A-B 区间循环（均为空表示取消）。 */
+    fun setAbLoop(aMs: Long?, bMs: Long?) {}
+
+    /** 逐帧步进（暂停态或播放态单帧前进/后退）。 */
+    fun stepFrame(forward: Boolean) {}
+
+    /** 无损截取当前画面到指定绝对路径。 */
+    suspend fun captureScreenshot(outputPath: String, includeSubtitles: Boolean = true): Result<String> =
+        Result.failure(UnsupportedOperationException("当前播放后端不支持截图"))
+
     suspend fun mediaInfo(): EngineMediaInfo?
 
     suspend fun release()
 }
+
+private val EmptyChapters: StateFlow<List<MediaChapter>> = MutableStateFlow(emptyList())

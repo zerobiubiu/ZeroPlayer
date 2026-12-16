@@ -34,6 +34,9 @@
     <string name="option_home_sort_size_desc">文件大小（从大到小）</string>
     <string name="option_home_sort_size_asc">文件大小（从小到大）</string>
     <string name="option_home_sort_progress_desc">播放进度（优先已看）</string>
+    <string name="option_home_sort_duration_desc">时长（从长到短）</string>
+    <string name="option_home_sort_duration_asc">时长（从短到长）</string>
+    <string name="option_home_sort_last_played_desc">最近播放</string>
     <string name="option_home_view_compact">紧凑列表</string>
     <string name="option_home_view_thumbnail">影片预览行</string>
 
@@ -56,6 +59,10 @@
     <string name="option_play_mode_repeat_one">单曲循环</string>
     <string name="option_play_mode_repeat_all">列表循环</string>
     <string name="option_play_mode_shuffle">随机播放</string>
+    <string name="option_hwdec_auto">自动（优先硬解）</string>
+    <string name="option_hwdec_mediacodec">硬件直通</string>
+    <string name="option_hwdec_mediacodec_copy">硬件拷贝</string>
+    <string name="option_hwdec_software">软件解码</string>
 
     <string name="import_error_space">存储空间不足，请清理空间后重试。</string>
     <string name="import_error_source">来源不可读，请重新选择文件后重试。</string>
