@@ -6,9 +6,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,14 +31,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Lock
@@ -172,6 +182,7 @@ fun PlayerTopBar(
     modifier: Modifier = Modifier,
     onEnterPip: (() -> Unit)? = null,
     hasNonDefaultState: Boolean = false,
+    hasSubtitleState: Boolean = false,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -208,10 +219,26 @@ fun PlayerTopBar(
                 )
             }
         }
-        IconButton(onClick = onOpenSubtitle) {
-            Icon(Icons.Outlined.ClosedCaption, contentDescription = stringResource(R.string.player_subtitle), tint = PlayerText)
-        }
         val nonDefaultLabel = stringResource(R.string.player_non_default_state)
+        Box {
+            IconButton(
+                onClick = onOpenSubtitle,
+                modifier = Modifier.semantics {
+                    if (hasSubtitleState) stateDescription = nonDefaultLabel
+                },
+            ) {
+                Icon(Icons.Outlined.ClosedCaption, contentDescription = stringResource(R.string.player_subtitle), tint = PlayerText)
+            }
+            if (hasSubtitleState) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 10.dp)
+                        .size(8.dp)
+                        .background(PlayerTokens.Warning, CircleShape),
+                )
+            }
+        }
         Box {
             IconButton(
                 onClick = onOpenMore,
@@ -357,7 +384,7 @@ private fun PlayerBottomControlsLayout(
             val transport: @Composable (Dp) -> Unit = { gap ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
                     PlayerTransportButton(
-                        icon = Icons.Filled.Replay10,
+                        icon = seekStepIcon(seekStepSeconds, forward = false),
                         contentDescription = stringResource(R.string.player_rewind_seconds, seekStepSeconds),
                         onClick = onSeekBack,
                     )
@@ -369,7 +396,7 @@ private fun PlayerBottomControlsLayout(
                         loading = status == PlaybackStatus.LOADING,
                     )
                     PlayerTransportButton(
-                        icon = Icons.Filled.Forward10,
+                        icon = seekStepIcon(seekStepSeconds, forward = true),
                         contentDescription = stringResource(R.string.player_forward_seconds, seekStepSeconds),
                         onClick = onSeekForward,
                     )
@@ -385,12 +412,13 @@ private fun PlayerBottomControlsLayout(
                     }
                 }
             }
-            if (maxWidth - transportsWidth >= buttonWidth + rightActionsWidth + Spacing.sm) {
-                val gap = ((maxWidth - transportsWidth - buttonWidth - rightActionsWidth) / 2).coerceAtMost(Spacing.xl)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    speedControl(Modifier.width(buttonWidth))
-                    transport(gap)
-                    Box(Modifier.width(rightActionsWidth), contentAlignment = Alignment.CenterEnd) { rightActions() }
+            val sideMax = maxOf(buttonWidth, rightActionsWidth)
+            if (maxWidth >= transportsWidth + sideMax * 2 + Spacing.md) {
+                val gap = ((maxWidth - transportsWidth - sideMax * 2) / 2).coerceIn(0.dp, Spacing.xl)
+                Box(Modifier.fillMaxWidth()) {
+                    speedControl(Modifier.align(Alignment.CenterStart).width(buttonWidth))
+                    Box(Modifier.align(Alignment.Center)) { transport(gap) }
+                    Box(Modifier.align(Alignment.CenterEnd)) { rightActions() }
                 }
             } else {
                 // 分屏等极窄窗口：宁可分行，也不缩小触点或挤掉锁定与队列。
@@ -405,6 +433,13 @@ private fun PlayerBottomControlsLayout(
             }
         }
     }
+}
+
+private fun seekStepIcon(seekStepSeconds: Int, forward: Boolean): ImageVector = when (seekStepSeconds) {
+    5 -> if (forward) Icons.Filled.Forward5 else Icons.Filled.Replay5
+    10 -> if (forward) Icons.Filled.Forward10 else Icons.Filled.Replay10
+    30 -> if (forward) Icons.Filled.Forward30 else Icons.Filled.Replay30
+    else -> if (forward) Icons.Filled.FastForward else Icons.Filled.FastRewind
 }
 
 private data class SeekScrub(
@@ -834,14 +869,22 @@ fun LockedIndicator(onUnlock: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** 首次进入播放页的一次性轻量手势引导；只拦截按钮触摸，不打断视频手势。 */
+/** 首次进入播放页的一次性轻量手势引导；遮罩消费触摸，避免穿透到底层视频。 */
 @Composable
 internal fun GestureGuideOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -851,7 +894,9 @@ internal fun GestureGuideOverlay(
             modifier = Modifier.padding(Spacing.xl).widthIn(max = 360.dp),
         ) {
             Column(
-                modifier = Modifier.padding(Spacing.xl),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(Spacing.xl),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
                 Text(

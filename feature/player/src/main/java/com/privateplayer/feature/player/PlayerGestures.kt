@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -70,6 +72,7 @@ internal fun doubleTapZone(x: Float, width: Int, height: Int): PlayerGesture.Dou
 @Composable
 fun Modifier.playerGestures(
     enabled: Boolean = true,
+    longPressEnabled: Boolean = true,
     onGesture: (PlayerGesture) -> Unit,
 ): Modifier {
     val currentOnGesture by rememberUpdatedState(onGesture)
@@ -78,7 +81,7 @@ fun Modifier.playerGestures(
         val slop = ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat()
         slop * slop
     }
-    return pointerInput(enabled, maxDistanceSquared) {
+    return pointerInput(enabled, longPressEnabled, maxDistanceSquared) {
         if (!enabled) return@pointerInput
 
         var firstUpAt = 0L
@@ -114,7 +117,6 @@ fun Modifier.playerGestures(
             }
 
             var dragging = false
-            var longPressFired = false
             var totalDx = 0f
             var totalDy = 0f
             var finished: PointerInputChange? = null
@@ -126,13 +128,13 @@ fun Modifier.playerGestures(
                 elapsedMs = elapsedMs,
             )
 
-            val longPressJob = scope.launch {
-                delay(LONG_PRESS_TIMEOUT_MS)
-                if (!dragging) {
-                    longPressFired = true
-                    currentOnGesture(PlayerGesture.LongPressStart)
-                }
-            }
+            val longPress = LongPressWatcher(
+                scope = scope,
+                enabled = longPressEnabled,
+                timeoutMs = LONG_PRESS_TIMEOUT_MS,
+                onStart = { currentOnGesture(PlayerGesture.LongPressStart) },
+            )
+            longPress.start()
 
             try {
                 while (true) {
@@ -144,11 +146,11 @@ fun Modifier.playerGestures(
                     totalDy = delta.y
                     val elapsedMs = (change.uptimeMillis - down.uptimeMillis).coerceAtLeast(0L)
 
-                    if (!dragging && !longPressFired &&
+                    if (!dragging && !longPress.fired &&
                         (abs(totalDx) > viewConfiguration.touchSlop || abs(totalDy) > viewConfiguration.touchSlop)
                     ) {
                         dragging = true
-                        longPressJob.cancel()
+                        longPress.startDrag()
                         currentOnGesture(PlayerGesture.DragStart(down.position, size.toSize()))
                     }
                     if (dragging) {
@@ -161,15 +163,15 @@ fun Modifier.playerGestures(
                     }
                 }
             } finally {
-                longPressJob.cancel()
-                if (longPressFired) {
+                longPress.cancel()
+                if (longPress.fired) {
                     currentOnGesture(PlayerGesture.LongPressEnd)
                 } else if (dragging && finished == null) {
                     currentOnGesture(PlayerGesture.DragCancel)
                 }
             }
 
-            if (longPressFired) return@awaitEachGesture
+            if (longPress.fired) return@awaitEachGesture
             val up = finished ?: return@awaitEachGesture
             if (dragging) {
                 currentOnGesture(PlayerGesture.DragEnd)
@@ -189,6 +191,42 @@ fun Modifier.playerGestures(
                 }
             }
         }
+    }
+}
+
+/**
+ * 管理单手长按计时：未开启长按时不启动任务，拖拽或手势结束则取消，
+ * 避免超过超时阈值后松手静默吞掉单击。
+ */
+internal class LongPressWatcher(
+    private val scope: CoroutineScope,
+    private val enabled: Boolean,
+    private val timeoutMs: Long,
+    private val onStart: () -> Unit,
+) {
+    private var job: Job? = null
+    private var dragging = false
+    var fired: Boolean = false
+        private set
+
+    fun start() {
+        if (!enabled) return
+        job = scope.launch {
+            delay(timeoutMs)
+            if (!dragging) {
+                fired = true
+                onStart()
+            }
+        }
+    }
+
+    fun startDrag() {
+        dragging = true
+        job?.cancel()
+    }
+
+    fun cancel() {
+        job?.cancel()
     }
 }
 

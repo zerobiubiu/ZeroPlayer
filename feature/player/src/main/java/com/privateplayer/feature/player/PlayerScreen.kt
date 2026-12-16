@@ -206,6 +206,7 @@ private fun PlayerScreenContent(
     val showGuide = !guideDismissed && !state.gesturePrefs.playbackGuideSeen &&
         state.mediaId > 0L && !inPip
     val controlsVisible = state.controlsVisible && !state.locked && !inPip
+    val topBarVisible = controlsVisible && !editingSubtitleAppearance && !editingSubtitleDelay
     val speedMediaId = state.mediaId
     val speedControl = remember(viewModel, view, speedMediaId, controlsVisible) {
         PlayerSpeedControlState(
@@ -298,6 +299,20 @@ private fun PlayerScreenContent(
             showQueueSheet = false
             speedControl.dismiss()
             viewModel.setControlsVisible(false)
+        }
+    }
+    // PiP 浮窗动作图标必须跟随当前播放状态刷新；宽高取自 buildPlayerPipParams 读取的媒体信息。
+    LaunchedEffect(
+        inPip,
+        state.playback.status,
+        state.playback.playWhenReady,
+        state.playbackPrefs.seekStepSeconds,
+        state.mediaInfo?.width,
+        state.mediaInfo?.height,
+    ) {
+        val host = activity
+        if (inPip && host != null) {
+            runCatching { host.setPictureInPictureParams(buildPlayerPipParams(context, state)) }
         }
     }
 
@@ -609,6 +624,11 @@ private fun PlayerScreenContent(
             .focusable()
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                if (state.locked) {
+                    if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) return@onKeyEvent false
+                    lockedHintRevision++
+                    return@onKeyEvent true
+                }
                 val step = state.playbackPrefs.seekStepSeconds
                 when (event.nativeKeyEvent.keyCode) {
                     KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
@@ -684,7 +704,10 @@ private fun PlayerScreenContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .playerGestures(enabled = !state.locked && !speedControl.active) { gesture ->
+                .playerGestures(
+                    enabled = !state.locked && !speedControl.active,
+                    longPressEnabled = state.gesturePrefs.longPressSpeedEnabled,
+                ) { gesture ->
                     handleGesture(gesture)
                 },
         ) {
@@ -720,7 +743,7 @@ private fun PlayerScreenContent(
         // 扇面上方不露出被截断的片名或时间；只停绘，按钮布局与 DOWN 已建立的指针链仍在。
         Box(modifier = Modifier.fillMaxSize().drawWithContent { if (!speedControl.expanded) drawContent() }) {
             Column(modifier = Modifier.fillMaxSize()) {
-                AnimatedVisibility(visible = controlsVisible, enter = fadeIn(), exit = fadeOut()) {
+                AnimatedVisibility(visible = topBarVisible, enter = fadeIn(), exit = fadeOut()) {
                     PlayerTopBar(
                         title = state.title,
                         onBack = closePlayer,
@@ -729,8 +752,8 @@ private fun PlayerScreenContent(
                         onOpenMore = { showMoreSheet = true },
                         onEnterPip = if (pipSupported) ({ enterPip(); Unit }) else null,
                         hasNonDefaultState = state.sleepTimer != SleepTimerState.Off ||
-                            state.playback.aspect != state.playbackPrefs.defaultAspect ||
-                            state.subtitleDelayMs != 0L,
+                            state.playback.aspect != state.playbackPrefs.defaultAspect,
+                        hasSubtitleState = state.subtitleDelayMs != 0L,
                     )
                 }
                 Spacer(Modifier.weight(1f))

@@ -52,6 +52,7 @@ class SubtitleAppearanceActions(
 fun SubtitleAppearanceControls(
     prefs: SubtitlePreferences,
     actions: SubtitleAppearanceActions,
+    immersive: Boolean = false,
     fontSizeRow: @Composable () -> Unit = {
         SubtitlePercentRow(
             title = stringResource(R.string.design_subtitle_size),
@@ -69,10 +70,10 @@ fun SubtitleAppearanceControls(
 ) {
     Column {
         fontSizeRow()
-        SettingsDropdownRow(stringResource(R.string.design_subtitle_font), prefs.font, SubtitleFont.entries, SubtitleFont::labelRes, actions.font)
-        SettingsDropdownRow(stringResource(R.string.design_subtitle_font_style), prefs.fontStyle, SubtitleFontStyle.entries, SubtitleFontStyle::labelRes, actions.fontStyle)
-        SettingsDropdownRow(stringResource(R.string.design_subtitle_text_color), prefs.textColor, SubtitleTextColor.entries, SubtitleTextColor::labelRes, actions.textColor)
-        SettingsDropdownRow(stringResource(R.string.design_subtitle_background), prefs.background, SubtitleBackground.entries, SubtitleBackground::labelRes, actions.background)
+        SettingsDropdownRow(stringResource(R.string.design_subtitle_font), prefs.font, SubtitleFont.entries, SubtitleFont::labelRes, actions.font, immersive = immersive)
+        SettingsDropdownRow(stringResource(R.string.design_subtitle_font_style), prefs.fontStyle, SubtitleFontStyle.entries, SubtitleFontStyle::labelRes, actions.fontStyle, immersive = immersive)
+        SettingsDropdownRow(stringResource(R.string.design_subtitle_text_color), prefs.textColor, SubtitleTextColor.entries, SubtitleTextColor::labelRes, actions.textColor, immersive = immersive)
+        SettingsDropdownRow(stringResource(R.string.design_subtitle_background), prefs.background, SubtitleBackground.entries, SubtitleBackground::labelRes, actions.background, immersive = immersive)
         SubtitlePercentRow(
             title = stringResource(R.string.design_subtitle_position),
             value = prefs.verticalOffsetPercent,

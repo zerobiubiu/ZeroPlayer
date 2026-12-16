@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -90,27 +91,57 @@ fun <T> SettingsDropdownRow(
     options: List<T>,
     labelRes: (T) -> Int,
     onSelect: (T) -> Unit,
+    enabled: Boolean = true,
+    immersive: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    SettingValueRow(title, stringResource(labelRes(value)), Icons.Filled.ArrowDropDown,
+    SettingValueRow(
+        title = title,
+        value = stringResource(labelRes(value)),
+        icon = Icons.Filled.ArrowDropDown,
         actionLabel = stringResource(R.string.design_expand_options, title),
-        onClick = { expanded = true }, role = Role.DropdownList,
+        onClick = { expanded = true },
+        role = Role.DropdownList,
+        enabled = enabled,
     ) {
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { option ->
-                val isCurrent = option == value
-                DropdownMenuItem(
-                    text = { Text(stringResource(labelRes(option))) },
-                    modifier = Modifier.semantics { selected = isCurrent },
-                    trailingIcon = {
-                        if (isCurrent) Icon(Icons.Outlined.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    },
-                    onClick = {
-                        expanded = false
-                        if (!isCurrent) onSelect(option)
-                    },
-                )
+        if (!immersive) {
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { option ->
+                    val isCurrent = option == value
+                    DropdownMenuItem(
+                        text = { Text(stringResource(labelRes(option))) },
+                        modifier = Modifier.semantics { selected = isCurrent },
+                        trailingIcon = {
+                            if (isCurrent) Icon(Icons.Outlined.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        },
+                        onClick = {
+                            expanded = false
+                            if (!isCurrent) onSelect(option)
+                        },
+                    )
+                }
             }
         }
+    }
+    if (immersive && expanded) {
+        val actions = options.map { option ->
+            val isCurrent = option == value
+            SheetAction(
+                label = stringResource(labelRes(option)),
+                icon = Icons.Outlined.Tune,
+                kind = SheetActionKind.SingleChoice,
+                selected = isCurrent,
+                onClick = {
+                    expanded = false
+                    if (!isCurrent) onSelect(option)
+                },
+            )
+        }
+        ActionSheet(
+            title = title,
+            actions = actions,
+            onDismiss = { expanded = false },
+            immersive = true,
+        )
     }
 }

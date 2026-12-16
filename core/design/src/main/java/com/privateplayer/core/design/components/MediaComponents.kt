@@ -34,6 +34,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.privateplayer.core.design.theme.PlaceholderPalettes
 import com.privateplayer.core.design.theme.PrismAmber
+import com.privateplayer.core.design.theme.PrismIndigo
 import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.design.theme.tabular
@@ -146,8 +147,8 @@ fun MediaThumbnail(
         if (progress != null && progress > 0f) {
             LinearProgressIndicator(
                 progress = { progress.coerceIn(0f, 1f) },
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = Color.Black.copy(alpha = 0.35f),
+                color = PrismIndigo,
+                trackColor = Color.Black.copy(alpha = 0.55f),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()

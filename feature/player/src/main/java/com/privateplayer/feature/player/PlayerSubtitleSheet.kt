@@ -241,7 +241,7 @@ internal fun PlayerSubtitleAppearancePanel(
                     TextButton(onClick = onDone) { Text(stringResource(R.string.player_appearance_done)) }
                 }
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.sm)) {
-                    SubtitleAppearanceControls(preferences, actions)
+                    SubtitleAppearanceControls(preferences, actions, immersive = true)
                 }
             }
         }
