@@ -3,6 +3,8 @@ package com.privateplayer.feature.player
 import android.view.ViewConfiguration
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -11,12 +13,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
+import com.privateplayer.core.playback.VideoTransform
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -46,6 +51,14 @@ sealed interface PlayerGesture {
     data object LongPressStart : PlayerGesture
 
     data object LongPressEnd : PlayerGesture
+
+    data class PinchZoom(
+        val zoomFactor: Float,
+        val panDelta: Offset,
+        val containerSize: IntSize,
+    ) : PlayerGesture
+
+    data object PinchEnd : PlayerGesture
 }
 
 /** 竖屏为三等分，直到 2:1 连续拓宽中央区为 40%，更宽时不再变化。 */
@@ -79,6 +92,43 @@ internal fun isDoubleTapMatch(
     return doubleTapZone(downPosition.x, size.width, size.height) ==
         doubleTapZone(previousPosition.x, previousSize.width, previousSize.height)
 }
+
+/**
+ * 将双指捏合的缩放倍率与平移增量叠加到当前画面变换。
+ * 缩放按倍率取以 2 为底的对数写入 libmpv video-zoom；只有保持放大时才平移画面，
+ * 回到原始比例及以下时自动归零平移量。
+ */
+internal fun applyPinchToTransform(
+    current: VideoTransform,
+    zoomFactor: Float,
+    panDelta: Offset,
+    containerSize: IntSize,
+): VideoTransform {
+    if (!zoomFactor.isFinite() || zoomFactor <= 0f) return current
+    val delta = (ln(zoomFactor.toDouble()) / ln(2.0)).toFloat()
+    val nextZoom = (current.zoom + delta).coerceIn(PINCH_MIN_ZOOM, PINCH_MAX_ZOOM)
+    if (nextZoom <= PINCH_ZOOM_ACTIVE_THRESHOLD) {
+        return current.copy(zoom = nextZoom, panX = 0f, panY = 0f)
+    }
+    val width = containerSize.width.toFloat()
+    val height = containerSize.height.toFloat()
+    val panX = if (width > 0f && panDelta.x.isFinite()) {
+        (current.panX + panDelta.x / width).coerceIn(-PINCH_MAX_PAN, PINCH_MAX_PAN)
+    } else {
+        current.panX.coerceIn(-PINCH_MAX_PAN, PINCH_MAX_PAN)
+    }
+    val panY = if (height > 0f && panDelta.y.isFinite()) {
+        (current.panY + panDelta.y / height).coerceIn(-PINCH_MAX_PAN, PINCH_MAX_PAN)
+    } else {
+        current.panY.coerceIn(-PINCH_MAX_PAN, PINCH_MAX_PAN)
+    }
+    return current.copy(zoom = nextZoom, panX = panX, panY = panY)
+}
+
+private const val PINCH_MIN_ZOOM = -0.5f
+private const val PINCH_MAX_ZOOM = 2.5f
+private const val PINCH_ZOOM_ACTIVE_THRESHOLD = 0.02f
+private const val PINCH_MAX_PAN = 0.5f
 
 /** 连续同向双击的累计秒数：2 秒窗口内同向累加，换向或超时重新计数。 */
 internal class SeekTapAccumulator(private val windowMs: Long = 2_000L) {
@@ -201,9 +251,37 @@ fun Modifier.playerGestures(
             )
             longPress.start()
 
+            var pinchHandled = false
             try {
                 while (true) {
                     val event = awaitPointerEvent()
+                    if (event.changes.count { it.pressed } >= 2) {
+                        longPress.cancel()
+                        if (longPress.fired) currentOnGesture(PlayerGesture.LongPressEnd)
+                        if (dragging) {
+                            currentOnGesture(PlayerGesture.DragCancel)
+                            dragging = false
+                        }
+                        doubleTapChain = false
+                        var pinchEvent: PointerEvent? = event
+                        while (true) {
+                            val currentEvent = pinchEvent ?: awaitPointerEvent()
+                            pinchEvent = null
+                            val pressedCount = currentEvent.changes.count { it.pressed }
+                            val zoom = if (pressedCount >= 2) currentEvent.calculateZoom() else 1f
+                            val pan = if (pressedCount >= 2) currentEvent.calculatePan() else Offset.Zero
+                            currentEvent.changes.forEach { it.consume() }
+                            if (pressedCount == 0) {
+                                currentOnGesture(PlayerGesture.PinchEnd)
+                                break
+                            }
+                            if (pressedCount >= 2) {
+                                currentOnGesture(PlayerGesture.PinchZoom(zoom, pan, size))
+                            }
+                        }
+                        pinchHandled = true
+                        break
+                    }
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (change.isConsumed) break
                     val delta = change.position - down.position
@@ -229,13 +307,16 @@ fun Modifier.playerGestures(
                 }
             } finally {
                 longPress.cancel()
-                if (longPress.fired) {
-                    currentOnGesture(PlayerGesture.LongPressEnd)
-                } else if (dragging && finished == null) {
-                    currentOnGesture(PlayerGesture.DragCancel)
+                if (!pinchHandled) {
+                    if (longPress.fired) {
+                        currentOnGesture(PlayerGesture.LongPressEnd)
+                    } else if (dragging && finished == null) {
+                        currentOnGesture(PlayerGesture.DragCancel)
+                    }
                 }
             }
 
+            if (pinchHandled) return@awaitEachGesture
             if (longPress.fired) return@awaitEachGesture
             val up = finished ?: return@awaitEachGesture
             if (dragging) {

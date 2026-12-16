@@ -1,18 +1,29 @@
 package com.privateplayer.feature.player
 
+import android.content.ContentValues
 import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import androidx.media3.common.Player
+import com.privateplayer.core.playback.AbLoopState
 import com.privateplayer.core.playback.EngineMediaInfo
+import com.privateplayer.core.playback.MediaChapter
 import com.privateplayer.core.playback.MediaTrack
+import com.privateplayer.core.playback.PlaybackDiagnostics
 import com.privateplayer.core.playback.PlaybackEvent
 import com.privateplayer.core.playback.PlaybackSnapshot
 import com.privateplayer.core.playback.PlaybackSource
 import com.privateplayer.core.playback.PlaybackStatus
+import com.privateplayer.core.playback.VideoColorAdjustment
+import com.privateplayer.core.playback.VideoTransform
 import com.privateplayer.core.playback.session.QueueNavigationState
 import com.privateplayer.core.playback.session.SessionMedia
 import com.privateplayer.domain.model.AppSettings
 import com.privateplayer.domain.model.GesturePreferences
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.PlaybackPreferences
 import com.privateplayer.domain.model.PlaybackSpeedLimits
 import com.privateplayer.domain.model.SubtitlePreferences
@@ -44,6 +55,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 
 object PlayerRouteArgs {
     const val ARG_MEDIA_ID = "mediaId"
@@ -149,6 +162,16 @@ data class PlayerUiState(
     val playbackPrefs: PlaybackPreferences = PlaybackPreferences(),
     val gesturePrefs: GesturePreferences = GesturePreferences(),
     val subtitlePrefs: SubtitlePreferences = SubtitlePreferences(),
+    val chapters: List<MediaChapter> = emptyList(),
+    val secondarySubtitleTrackId: String? = null,
+    val audioDelayMs: Long = 0L,
+    /** 软件音量倍率：1.0 为原始响度，允许 0.5～2.0。 */
+    val softwareVolume: Float = 1.0f,
+    val videoTransform: VideoTransform = VideoTransform(),
+    val videoColor: VideoColorAdjustment = VideoColorAdjustment(),
+    val deinterlace: Boolean = false,
+    val abLoop: AbLoopState = AbLoopState(),
+    val diagnostics: PlaybackDiagnostics = PlaybackDiagnostics(),
 ) {
     val hasNext: Boolean
         get() = when (playMode) {
@@ -161,6 +184,41 @@ data class PlayerUiState(
             PlayMode.REPEAT_ALL -> queue.size > 1
             else -> queueIndex > 0
         }
+}
+
+/** A 点规则：记录新 A；旧 B 不再位于 A 之后时清除。 */
+internal fun updateAbLoopPointA(current: AbLoopState, positionMs: Long): AbLoopState = current.copy(
+    pointAMs = positionMs,
+    pointBMs = current.pointBMs?.takeIf { it > positionMs },
+)
+
+/** B 点规则：必须已有 A 且 B 位于 A 之后，否则保持原状态。 */
+internal fun updateAbLoopPointB(current: AbLoopState, positionMs: Long): AbLoopState? {
+    val pointA = current.pointAMs ?: return null
+    if (positionMs <= pointA) return null
+    return current.copy(pointBMs = positionMs)
+}
+
+/**
+ * 当前活动会话索引：协调器不在本轮可改文件中，ViewModel 经此转发会话级操作。
+ * 会话关闭后立即拒绝继续分发。
+ */
+internal object ActivePlaybackSession {
+    private val lock = Any()
+    @Volatile private var current: PlaybackSession? = null
+
+    fun register(session: PlaybackSession) {
+        synchronized(lock) { current = session }
+    }
+
+    fun unregister(session: PlaybackSession) {
+        synchronized(lock) { if (current === session) current = null }
+    }
+
+    fun active(): PlaybackSession? {
+        val session = current ?: return null
+        return session.takeUnless { it.engine.isClosing }
+    }
 }
 
 /** 与 MediaSessionService 同生共死的播放业务；页面不拥有引擎。 */
@@ -218,6 +276,7 @@ internal class PlaybackSession(
     private val mutableMedia = MutableStateFlow<SessionMedia?>(null)
     val media: StateFlow<SessionMedia?> = mutableMedia
 
+    private val audioDelayLock = Any()
     private val state = MutableStateFlow(
         PlayerUiState(
             isLoading = true,
@@ -237,6 +296,7 @@ internal class PlaybackSession(
     fun currentTreePath(): String? = currentMedia?.relativePath?.removePrefix("media/")
 
     init {
+        ActivePlaybackSession.register(this)
         scope.launch {
             state
                 .map { QueueNavigationState(hasPrevious = it.hasPrevious, hasNext = it.hasNext) }
@@ -456,11 +516,17 @@ internal class PlaybackSession(
             }
         }
         scope.launch {
+            engine.chapters.collect { chapters ->
+                state.update { it.copy(chapters = chapters) }
+            }
+        }
+        scope.launch {
             engine.subtitleTracks.collect { tracks ->
                 state.update {
                     it.copy(
                         subtitleTracks = tracks,
                         selectedSubtitleTrackId = tracks.firstOrNull { track -> track.isDefault }?.id,
+                        secondarySubtitleTrackId = tracks.firstOrNull { track -> track.isSecondary }?.id,
                     )
                 }
                 restoreSubtitleSelection(tracks)
@@ -603,8 +669,17 @@ internal class PlaybackSession(
             // 同片重试期间仍可收到微调；不能用切源开始时读到的旧记录覆盖它。
             val delay = if (currentMedia?.id == media.id) state.value.subtitleDelayMs
                 else media.subtitleDelayMs.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS)
+            val retained = state.value
             currentMedia = media
             subtitleSelectionRestored = false
+            engine.setHardwareDecoderMode(settings.playback.hardwareDecoderMode)
+            engine.setAudioDelay(0L)
+            engine.setAbLoop(null, null)
+            engine.selectSecondarySubtitleTrack(null)
+            engine.setVolume(retained.softwareVolume)
+            engine.setVideoTransform(retained.videoTransform)
+            engine.setVideoColor(retained.videoColor)
+            engine.setDeinterlace(retained.deinterlace)
             engine.setSubtitleDelay(delay)
             state.update {
                 it.copy(
@@ -614,7 +689,16 @@ internal class PlaybackSession(
                     subtitleTracks = emptyList(),
                     selectedAudioTrackId = null,
                     selectedSubtitleTrackId = null,
+                    secondarySubtitleTrackId = null,
                     subtitleDelayMs = delay,
+                    audioDelayMs = 0L,
+                    softwareVolume = retained.softwareVolume,
+                    videoTransform = retained.videoTransform,
+                    videoColor = retained.videoColor,
+                    deinterlace = retained.deinterlace,
+                    abLoop = AbLoopState(),
+                    chapters = emptyList(),
+                    diagnostics = PlaybackDiagnostics(),
                     mediaInfo = null,
                     mediaId = media.id,
                     title = media.displayName,
@@ -839,6 +923,206 @@ internal class PlaybackSession(
     }
 
     fun setAspect(aspect: VideoAspect) = engine.setAspect(aspect)
+
+    fun setHardwareDecoderMode(mode: HardwareDecoderMode) {
+        engine.setHardwareDecoderMode(mode)
+        state.update { it.copy(playbackPrefs = it.playbackPrefs.copy(hardwareDecoderMode = mode)) }
+        launchSettingsWrite(R.string.player_error_save_playback_settings) {
+            settingsRepository.setHardwareDecoderMode(mode)
+        }
+    }
+
+    fun adjustAudioDelay(deltaMs: Long) {
+        synchronized(audioDelayLock) {
+            val previous = state.value.audioDelayMs
+            val next = (previous + deltaMs.coerceIn(-MAX_AUDIO_DELAY_MS, MAX_AUDIO_DELAY_MS))
+                .coerceIn(-MAX_AUDIO_DELAY_MS, MAX_AUDIO_DELAY_MS)
+            if (next == previous) return
+            engine.setAudioDelay(next)
+            state.update { it.copy(audioDelayMs = next) }
+        }
+    }
+
+    fun resetAudioDelay() {
+        synchronized(audioDelayLock) {
+            engine.setAudioDelay(0L)
+            if (state.value.audioDelayMs != 0L) {
+                state.update { it.copy(audioDelayMs = 0L) }
+            }
+        }
+    }
+
+    fun setSoftwareVolume(volume: Float) {
+        if (!volume.isFinite()) return
+        val bounded = volume.coerceIn(MIN_SOFTWARE_VOLUME, MAX_SOFTWARE_VOLUME)
+        engine.setVolume(bounded)
+        state.update { it.copy(softwareVolume = bounded) }
+    }
+
+    fun selectSecondarySubtitleTrack(trackId: String?) {
+        val primary = state.value.selectedSubtitleTrackId
+        val resolved = if (trackId != null && trackId == primary) null else trackId
+        engine.selectSecondarySubtitleTrack(resolved)
+        state.update { it.copy(secondarySubtitleTrackId = resolved) }
+    }
+
+    fun setSubtitleOutlineWidth(width: Int) {
+        val bounded = width.coerceIn(MIN_SUBTITLE_OUTLINE_WIDTH, MAX_SUBTITLE_OUTLINE_WIDTH)
+        val preferences = state.value.subtitlePrefs.copy(outlineWidth = bounded)
+        engine.setSubtitleStyle(preferences)
+        state.update { it.copy(subtitlePrefs = preferences) }
+        launchSettingsWrite(R.string.player_error_subtitle_settings_save) {
+            settingsRepository.setSubtitleOutlineWidth(bounded)
+        }
+    }
+
+    fun setSubtitleShadowEnabled(enabled: Boolean) {
+        val preferences = state.value.subtitlePrefs.copy(shadowEnabled = enabled)
+        engine.setSubtitleStyle(preferences)
+        state.update { it.copy(subtitlePrefs = preferences) }
+        launchSettingsWrite(R.string.player_error_subtitle_settings_save) {
+            settingsRepository.setSubtitleShadowEnabled(enabled)
+        }
+    }
+
+    fun updateVideoTransform(transform: VideoTransform) {
+        engine.setVideoTransform(transform)
+        state.update { it.copy(videoTransform = transform) }
+    }
+
+    fun rotateVideo90() {
+        val current = state.value.videoTransform
+        val nextDegrees = ((current.rotateDegrees + 90) % 360 + 360) % 360
+        updateVideoTransform(current.copy(rotateDegrees = nextDegrees))
+    }
+
+    fun toggleVideoMirror() {
+        val current = state.value.videoTransform
+        updateVideoTransform(current.copy(mirrorHorizontal = !current.mirrorHorizontal))
+    }
+
+    fun resetVideoTransform() = updateVideoTransform(VideoTransform())
+
+    fun updateVideoColor(adjustment: VideoColorAdjustment) {
+        engine.setVideoColor(adjustment)
+        state.update { it.copy(videoColor = adjustment) }
+    }
+
+    fun resetVideoColor() = updateVideoColor(VideoColorAdjustment())
+
+    fun setDeinterlace(enabled: Boolean) {
+        engine.setDeinterlace(enabled)
+        state.update { it.copy(deinterlace = enabled) }
+    }
+
+    fun setAbLoopPointA() {
+        val positionMs = engine.snapshot.value.positionMs.coerceAtLeast(0L)
+        val next = updateAbLoopPointA(state.value.abLoop, positionMs)
+        state.update { it.copy(abLoop = next) }
+        if (next.isActive) engine.setAbLoop(next.pointAMs, next.pointBMs) else engine.setAbLoop(null, null)
+    }
+
+    fun setAbLoopPointB() {
+        val positionMs = engine.snapshot.value.positionMs.coerceAtLeast(0L)
+        val next = updateAbLoopPointB(state.value.abLoop, positionMs) ?: return
+        state.update { it.copy(abLoop = next) }
+        engine.setAbLoop(next.pointAMs, next.pointBMs)
+    }
+
+    fun clearAbLoop() {
+        state.update { it.copy(abLoop = AbLoopState()) }
+        engine.setAbLoop(null, null)
+    }
+
+    fun stepFrame(forward: Boolean) = engine.stepFrame(forward)
+
+    fun refreshDiagnostics() {
+        val diagnostics = engine.diagnostics()
+        state.update { it.copy(diagnostics = diagnostics) }
+    }
+
+    fun jumpToChapter(chapter: MediaChapter) = seekTo(chapter.startMs)
+
+    fun captureScreenshot(onResult: (Result<String>) -> Unit) {
+        scope.launch {
+            val result = try {
+                withContext(ioDispatcher) { performScreenshot() }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
+            withContext(Dispatchers.Main.immediate) { onResult(result) }
+        }
+    }
+
+    private suspend fun performScreenshot(): Result<String> {
+        val fileName = "ZeroPlayer_${System.currentTimeMillis()}.png"
+        val tempDir = File(context.cacheDir, "screenshots")
+        if (!tempDir.exists() && !tempDir.mkdirs()) {
+            return Result.failure(IOException(context.getString(R.string.player_error_screenshot)))
+        }
+        val tempFile = File(tempDir, fileName)
+        try {
+            val capture = engine.captureScreenshot(tempFile.absolutePath, includeSubtitles = true)
+            val failure = capture.exceptionOrNull()
+            if (failure != null) return Result.failure(failure)
+            val returned = capture.getOrNull()?.takeIf { it.isNotBlank() }?.let(::File)
+            val source = returned?.takeIf { it.isFile } ?: tempFile
+            if (!source.isFile) {
+                return Result.failure(IOException(context.getString(R.string.player_error_screenshot)))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                return publishScreenshotToGallery(source, fileName)
+            }
+            val picturesDir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                ?: return Result.failure(IOException(context.getString(R.string.player_error_screenshot)))
+            if (!picturesDir.exists() && !picturesDir.mkdirs()) {
+                return Result.failure(IOException(context.getString(R.string.player_error_screenshot)))
+            }
+            val target = File(picturesDir, fileName)
+            if (source.canonicalPath != target.canonicalPath) {
+                source.copyTo(target, overwrite = true)
+            }
+            return Result.success(fileName)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            return Result.failure(error)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun publishScreenshotToGallery(source: File, fileName: String): Result<String> {
+        val resolver = context.contentResolver
+        val pending = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ZeroPlayer")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, pending)
+            ?: return Result.failure(IOException(context.getString(R.string.player_error_screenshot)))
+        return try {
+            val output = resolver.openOutputStream(uri)
+                ?: throw IOException(context.getString(R.string.player_error_screenshot))
+            output.use { stream ->
+                source.inputStream().use { input -> input.copyTo(stream) }
+            }
+            val completed = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(uri, completed, null, null)
+            Result.success(fileName)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            Result.failure(error)
+        }
+    }
 
     fun selectAudioTrack(trackId: String?) = onCurrentMedia { engine.selectAudioTrack(trackId) }
 
@@ -1107,12 +1391,30 @@ internal class PlaybackSession(
         saveProgress(PlaybackProgress(media.id, position, snapshot.durationMs, watched, playIncrement))
     }
 
+    private fun launchSettingsWrite(@StringRes errorRes: Int, write: suspend () -> Unit) {
+        scope.launch {
+            try {
+                write()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                reportError(
+                    context.getString(
+                        errorRes,
+                        error.message ?: context.getString(R.string.player_unknown_error),
+                    ),
+                )
+            }
+        }
+    }
+
     fun reportError(message: String) {
         state.update { it.copy(isLoading = false, error = message) }
     }
 
     /** 与切源及外部命令串行；完成持久化入队后才销毁唯一原生引擎。 */
     suspend fun closeAndRelease() = transitionMutex.withLock {
+        ActivePlaybackSession.unregister(this)
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         pausedPersistJob?.cancel()
@@ -1131,5 +1433,10 @@ internal class PlaybackSession(
         private const val PAUSED_PERSIST_DEBOUNCE_MS = 350L
         private const val MAX_SUBTITLE_DELAY_MS = 60_000L
         private const val MAX_ARTWORK_BYTES = 256 * 1024
+        private const val MAX_AUDIO_DELAY_MS = 5_000L
+        private const val MIN_SOFTWARE_VOLUME = 0.5f
+        private const val MAX_SOFTWARE_VOLUME = 2.0f
+        private const val MIN_SUBTITLE_OUTLINE_WIDTH = 0
+        private const val MAX_SUBTITLE_OUTLINE_WIDTH = 6
     }
 }

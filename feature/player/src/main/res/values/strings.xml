@@ -89,6 +89,8 @@
     <string name="player_subtitle_reset_appearance">恢复默认</string>
     <string name="player_appearance_done">完成</string>
     <string name="player_error_subtitle_settings_save">无法保存字幕设置：%1$s</string>
+    <string name="player_error_save_playback_settings">无法保存播放设置：%1$s</string>
+    <string name="player_error_screenshot">无法保存截图</string>
 
     <!-- 播放队列面板 -->
     <string name="player_queue_title">播放队列 · %1$d/%2$d</string>
@@ -120,4 +122,72 @@
     <string name="player_error_focus_request">申请音频焦点失败：%1$s</string>
     <string name="player_error_focus_denied">系统拒绝音频焦点，请返回播放器后重试</string>
     <string name="player_unknown_error">未知错误</string>
+
+    <!-- 画面变换与专业工具 -->
+    <string name="player_reset_video_transform">重置画面</string>
+    <string name="player_reset">重置</string>
+    <string name="player_chapters">章节列表</string>
+    <string name="player_chapter_untitled">未命名章节</string>
+    <string name="player_decoder_mode">解码模式</string>
+    <string name="player_video_tools">画面与色彩</string>
+    <string name="player_video_tools_adjusted">已调整</string>
+    <string name="player_ab_loop">A-B 区间循环</string>
+    <string name="player_screenshot">视频截图</string>
+    <string name="player_screenshot_saved">已保存截图</string>
+    <string name="player_screenshot_failed">截图失败：%1$s</string>
+    <string name="player_media_stats">媒体与解码信息</string>
+    <string name="player_value_positive_format">+%1$d</string>
+    <string name="player_rotate_video_90">旋转 90°</string>
+    <string name="player_mirror_video">水平镜像</string>
+    <string name="player_deinterlace">去隔行</string>
+    <string name="player_color_adjust">色彩调节</string>
+    <string name="player_brightness">亮度</string>
+    <string name="player_contrast">对比度</string>
+    <string name="player_saturation">饱和度</string>
+    <string name="player_reset_video_and_color">重置变换与色彩</string>
+    <string name="player_step_frame">逐帧步进</string>
+    <string name="player_previous_frame">上一帧</string>
+    <string name="player_next_frame">下一帧</string>
+    <string name="player_ab_point_a">A 点</string>
+    <string name="player_ab_point_b">B 点</string>
+    <string name="player_ab_not_set">未设置</string>
+    <string name="player_ab_set_a">设 A 点</string>
+    <string name="player_ab_set_b">设 B 点</string>
+    <string name="player_ab_clear">清除循环</string>
+
+    <!-- 音轨与音频增强 -->
+    <string name="player_audio_delay">音频延迟</string>
+    <string name="player_audio_delay_value">%1$d ms</string>
+    <string name="player_audio_delay_value_signed">%1$s%2$d ms</string>
+    <string name="player_audio_delay_minus">-%1$d ms</string>
+    <string name="player_audio_delay_plus">+%1$d ms</string>
+    <string name="player_audio_volume_gain">软件音量增益</string>
+    <string name="player_audio_volume_boost_hint">已超过原始音量，正在增强响度</string>
+    <string name="player_audio_channels_mono">单声道</string>
+    <string name="player_audio_channels_stereo">立体声</string>
+    <string name="player_audio_channels_51">5.1</string>
+    <string name="player_audio_channels_71">7.1</string>
+    <string name="player_audio_channels_count">%1$dch</string>
+
+    <!-- 字幕副轨 -->
+    <string name="player_subtitle_secondary_section">副字幕（双字幕）</string>
+    <string name="player_subtitle_secondary_off">关闭</string>
+
+    <!-- 媒体与解码信息 -->
+    <string name="player_stats_resolution">分辨率</string>
+    <string name="player_stats_video_codec">视频编码</string>
+    <string name="player_stats_video_decoder">视频解码器</string>
+    <string name="player_stats_hwdec">硬解状态</string>
+    <string name="player_stats_fps">FPS</string>
+    <string name="player_stats_dropped_frames">丢帧数</string>
+    <string name="player_stats_pixel_format">像素格式</string>
+    <string name="player_stats_bitrate">码率</string>
+    <string name="player_stats_audio_codec">音频编码</string>
+    <string name="player_stats_audio_channels">声道</string>
+    <string name="player_stats_audio_sample_rate">采样率</string>
+    <string name="player_stats_engine_version">引擎版本</string>
+    <string name="player_stats_unknown">未知</string>
+    <string name="player_stats_resolution_value">%1$d × %2$d</string>
+    <string name="player_stats_fps_value">%1$s fps</string>
+    <string name="player_stats_sample_rate_value">%1$d Hz</string>
 </resources>

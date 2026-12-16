@@ -4,8 +4,12 @@ import android.view.Surface
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.privateplayer.core.playback.MediaChapter
 import com.privateplayer.core.playback.PlaybackSnapshot
 import com.privateplayer.core.playback.PlaybackStatus
+import com.privateplayer.core.playback.VideoColorAdjustment
+import com.privateplayer.core.playback.VideoTransform
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.SubtitleBackground
 import com.privateplayer.domain.model.SubtitleFont
 import com.privateplayer.domain.model.SubtitleFontStyle
@@ -125,6 +129,32 @@ class PlayerViewModel @Inject constructor(
     fun beginTemporarySpeed(speed: Float) = coordinator.beginTemporarySpeed(speed)
     fun endTemporarySpeed() = coordinator.endTemporarySpeed()
     fun consumeError() = coordinator.consumeError()
+
+    private fun withSession(action: (PlaybackSession) -> Unit) {
+        ActivePlaybackSession.active()?.let(action)
+    }
+
+    fun setHardwareDecoderMode(mode: HardwareDecoderMode) = withSession { it.setHardwareDecoderMode(mode) }
+    fun adjustAudioDelay(deltaMs: Long) = withSession { it.adjustAudioDelay(deltaMs) }
+    fun resetAudioDelay() = withSession { it.resetAudioDelay() }
+    fun setSoftwareVolume(volume: Float) = withSession { it.setSoftwareVolume(volume) }
+    fun selectSecondarySubtitleTrack(trackId: String?) = withSession { it.selectSecondarySubtitleTrack(trackId) }
+    fun setSubtitleOutlineWidth(width: Int) = withSession { it.setSubtitleOutlineWidth(width) }
+    fun setSubtitleShadowEnabled(enabled: Boolean) = withSession { it.setSubtitleShadowEnabled(enabled) }
+    fun updateVideoTransform(transform: VideoTransform) = withSession { it.updateVideoTransform(transform) }
+    fun rotateVideo90() = withSession { it.rotateVideo90() }
+    fun toggleVideoMirror() = withSession { it.toggleVideoMirror() }
+    fun resetVideoTransform() = withSession { it.resetVideoTransform() }
+    fun updateVideoColor(adjustment: VideoColorAdjustment) = withSession { it.updateVideoColor(adjustment) }
+    fun resetVideoColor() = withSession { it.resetVideoColor() }
+    fun setDeinterlace(enabled: Boolean) = withSession { it.setDeinterlace(enabled) }
+    fun setAbLoopPointA() = withSession { it.setAbLoopPointA() }
+    fun setAbLoopPointB() = withSession { it.setAbLoopPointB() }
+    fun clearAbLoop() = withSession { it.clearAbLoop() }
+    fun stepFrame(forward: Boolean) = withSession { it.stepFrame(forward) }
+    fun refreshDiagnostics() = withSession { it.refreshDiagnostics() }
+    fun captureScreenshot(onResult: (Result<String>) -> Unit) = withSession { it.captureScreenshot(onResult) }
+    fun jumpToChapter(chapter: MediaChapter) = withSession { it.jumpToChapter(chapter) }
 
     /** 关闭播放页：结束引擎与会话，避免离开页面后继续出声。 */
     fun closePlayback() = coordinator.closeFromPlayerUi()

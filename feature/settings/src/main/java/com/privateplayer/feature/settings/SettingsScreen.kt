@@ -83,7 +83,9 @@ import com.privateplayer.core.design.components.SubtitleAppearanceControls
 import com.privateplayer.core.design.components.SwitchRow
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.domain.model.AppLockTimeout
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.LeavePlayerAction
+import com.privateplayer.domain.model.PlayMode
 import com.privateplayer.domain.model.PlaybackProgressMode
 import com.privateplayer.domain.model.PlaybackSpeedLimits
 import com.privateplayer.domain.model.PlayerOrientationMode
@@ -359,6 +361,13 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
                 labelRes = PlaybackProgressMode::labelRes,
                 onSelect = viewModel::setPlaybackProgressMode,
             )
+            SettingsDropdownRow(
+                title = stringResource(R.string.settings_play_mode),
+                value = playback.playMode,
+                options = PlayMode.entries,
+                labelRes = PlayMode::labelRes,
+                onSelect = viewModel::setPlayMode,
+            )
         }
     }
     SettingSection(title = stringResource(R.string.settings_playback_params)) {
@@ -377,6 +386,13 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
                 options = VideoAspect.entries,
                 labelRes = VideoAspect::labelRes,
                 onSelect = viewModel::setDefaultAspect,
+            )
+            SettingsDropdownRow(
+                title = stringResource(R.string.settings_hwdec_mode),
+                value = playback.hardwareDecoderMode,
+                options = HardwareDecoderMode.entries,
+                labelRes = HardwareDecoderMode::labelRes,
+                onSelect = viewModel::setHardwareDecoderMode,
             )
         }
     }
@@ -405,8 +421,17 @@ private fun SubtitleSettings(state: SettingsUiState, viewModel: SettingsViewMode
     val subtitle = state.settings.subtitle
     SettingSection(title = stringResource(R.string.settings_subtitle_style)) {
         SubtitleAppearanceControls(subtitle, remember(viewModel) {
-            SubtitleAppearanceActions(viewModel::setSubtitleFontScale, viewModel::setSubtitleFont, viewModel::setSubtitleFontStyle,
-                viewModel::setSubtitleTextColor, viewModel::setSubtitleBackground, viewModel::setSubtitleVerticalOffset, viewModel::setSubtitleOverrideAss)
+            SubtitleAppearanceActions(
+                fontScale = viewModel::setSubtitleFontScale,
+                font = viewModel::setSubtitleFont,
+                fontStyle = viewModel::setSubtitleFontStyle,
+                textColor = viewModel::setSubtitleTextColor,
+                background = viewModel::setSubtitleBackground,
+                verticalOffset = viewModel::setSubtitleVerticalOffset,
+                overrideAss = viewModel::setSubtitleOverrideAss,
+                outlineWidth = viewModel::setSubtitleOutlineWidth,
+                shadowEnabled = viewModel::setSubtitleShadowEnabled,
+            )
         }) {
             NumericSettingRow(
                 title = stringResource(DesignR.string.design_subtitle_size),

@@ -102,6 +102,8 @@ import com.privateplayer.core.common.format.formatDuration
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.feature.player.R
+import com.privateplayer.core.playback.AbLoopState
+import com.privateplayer.core.playback.MediaChapter
 import com.privateplayer.core.playback.PlaybackSnapshot
 import com.privateplayer.core.playback.PlaybackStatus
 import kotlin.math.abs
@@ -280,6 +282,8 @@ fun PlayerBottomControls(
     modifier: Modifier = Modifier,
     onScrubbingChanged: (Boolean) -> Unit = {},
     onLock: () -> Unit = {},
+    chapters: List<MediaChapter> = emptyList(),
+    abLoop: AbLoopState = AbLoopState(),
 ) {
     PlayerBottomControlsLayout(
         status = snapshot.status,
@@ -296,6 +300,8 @@ fun PlayerBottomControls(
                 onSeekPreview = onSeekPreview,
                 onSeekCommit = onSeekCommit,
                 onScrubbingChanged = onScrubbingChanged,
+                chapters = chapters,
+                abLoop = abLoop,
             )
         },
         onSeekBack = onSeekBack,
@@ -324,6 +330,8 @@ internal fun PlayerBottomControlsHost(
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
     onLock: () -> Unit = {},
+    chapters: List<MediaChapter> = emptyList(),
+    abLoop: AbLoopState = AbLoopState(),
 ) {
     PlayerBottomControlsLayout(
         status = status,
@@ -335,6 +343,8 @@ internal fun PlayerBottomControlsHost(
                 onSeekPreview = onSeekPreview,
                 onSeekCommit = onSeekCommit,
                 onScrubbingChanged = onScrubbingChanged,
+                chapters = chapters,
+                abLoop = abLoop,
             )
         },
         onSeekBack = onSeekBack,
@@ -457,6 +467,8 @@ private fun PlayerProgressSection(
     onSeekPreview: (Float) -> Unit,
     onSeekCommit: (Float) -> Unit,
     onScrubbingChanged: (Boolean) -> Unit,
+    chapters: List<MediaChapter> = emptyList(),
+    abLoop: AbLoopState = AbLoopState(),
 ) {
     var scrub by remember { mutableStateOf<SeekScrub?>(null) }
     val duration = progress.durationMs.coerceAtLeast(0L)
@@ -535,6 +547,7 @@ private fun PlayerProgressSection(
                 targetMs = targetMs,
                 deltaMs = targetMs - active.basePositionMs,
                 cancelled = active.cancelled,
+                chapters = chapters,
                 modifier = Modifier
                     .offset(x = bubbleX, y = (-76).dp)
                     .width(bubbleWidth),
@@ -548,6 +561,9 @@ private fun PlayerProgressSection(
             timeStateDescription = timeText,
             scrubbing = scrub != null,
             modifier = Modifier.fillMaxWidth().height(PlayerTokens.MinTouchTarget),
+            durationMs = duration,
+            chapters = chapters,
+            abLoop = abLoop,
             onScrubStart = { fraction ->
                 val currentBase = progress.positionMs.coerceAtLeast(0L)
                 scrub = SeekScrub(
@@ -585,6 +601,7 @@ private fun SeekScrubBubble(
     targetMs: Long,
     deltaMs: Long,
     cancelled: Boolean,
+    chapters: List<MediaChapter> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val targetText = if (targetMs <= 0L) "00:00" else formatDuration(targetMs)
@@ -592,6 +609,7 @@ private fun SeekScrubBubble(
     val magnitude = abs(deltaMs)
     val deltaText = stringResource(R.string.player_seek_delta_format, sign, "${magnitude / 1_000L}")
     val cancelText = stringResource(R.string.player_seek_cancel_hint)
+    val chapterTitle = chapters.lastOrNull { it.startMs <= targetMs }?.title?.takeIf { it.isNotBlank() }
     Column(
         modifier = modifier
             .background(PlayerTokens.HudScrim, PlayerTokens.HudShape)
@@ -603,6 +621,15 @@ private fun SeekScrubBubble(
             color = PlayerText,
             maxLines = 1,
         )
+        if (chapterTitle != null) {
+            Text(
+                text = chapterTitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = PlayerTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Text(
             text = if (cancelled) "$deltaText · $cancelText" else deltaText,
             style = MaterialTheme.typography.labelSmall.tabular(),
@@ -626,6 +653,9 @@ private fun PlayerSeekSlider(
     onScrubEnd: () -> Unit,
     onScrubCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    durationMs: Long = 0L,
+    chapters: List<MediaChapter> = emptyList(),
+    abLoop: AbLoopState = AbLoopState(),
 ) {
     val density = LocalDensity.current
     val currentStart by rememberUpdatedState(onScrubStart)
@@ -704,6 +734,60 @@ private fun PlayerSeekSlider(
                 .height(trackHeight)
                 .background(PlayerAccent, PlayerTokens.TrackShape),
         )
+        val chapterFractions = if (durationMs > 0L && chapters.size > 1) {
+            chapters.mapNotNull { chapter ->
+                if (chapter.startMs <= 0L || chapter.startMs >= durationMs) {
+                    null
+                } else {
+                    (chapter.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val pointAFraction = abLoop.pointAMs
+            ?.takeIf { durationMs > 0L }
+            ?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+        val pointBFraction = abLoop.pointBMs
+            ?.takeIf { durationMs > 0L }
+            ?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+        if (pointAFraction != null && pointBFraction != null && pointBFraction > pointAFraction) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = maxWidth * pointAFraction)
+                    .width(maxWidth * (pointBFraction - pointAFraction))
+                    .height(trackHeight)
+                    .background(PlayerTokens.Warning.copy(alpha = 0.38f), PlayerTokens.TrackShape),
+            )
+        }
+        chapterFractions.forEach { markFraction ->
+            val tickWidth = 2.dp
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(
+                        x = (maxWidth * markFraction - tickWidth / 2)
+                            .coerceIn(0.dp, (maxWidth - tickWidth).coerceAtLeast(0.dp)),
+                    )
+                    .width(tickWidth)
+                    .height(10.dp)
+                    .background(PlayerText.copy(alpha = 0.7f), PlayerTokens.TrackShape),
+            )
+        }
+        listOfNotNull(pointAFraction, pointBFraction).forEach { markFraction ->
+            val markerSize = 6.dp
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(
+                        x = (maxWidth * markFraction - markerSize / 2)
+                            .coerceIn(0.dp, (maxWidth - markerSize).coerceAtLeast(0.dp)),
+                    )
+                    .size(markerSize)
+                    .background(PlayerTokens.Warning, CircleShape),
+            )
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)

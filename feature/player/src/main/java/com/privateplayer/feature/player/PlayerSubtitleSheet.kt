@@ -62,6 +62,8 @@ internal fun SubtitleSheet(
     onLiveDelay: () -> Unit,
     onAppearance: () -> Unit,
     onDismiss: () -> Unit,
+    secondaryTrackId: String? = null,
+    onSelectSecondaryTrack: (String?) -> Unit = {},
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -91,11 +93,39 @@ internal fun SubtitleSheet(
             }
             tracks.forEach { track ->
                 SelectionRow(
-                    track.externalFileName?.substringAfterLast('/')?.substringAfterLast('\\') ?: track.label,
-                    track.id == selectedTrackId,
+                    label = subtitleTrackLabel(track),
+                    selected = track.id == selectedTrackId,
                     maxLines = Int.MAX_VALUE,
+                    supportingText = subtitleTrackSupportingText(track),
                     onClick = { onSelectTrack(track.id) },
                 )
+            }
+            if (tracks.size >= 2) {
+                Text(
+                    text = stringResource(R.string.player_subtitle_secondary_section),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(
+                        start = Spacing.lg,
+                        end = Spacing.lg,
+                        top = Spacing.md,
+                        bottom = Spacing.xs,
+                    ),
+                )
+                SelectionRow(
+                    label = stringResource(R.string.player_subtitle_secondary_off),
+                    selected = secondaryTrackId == null || secondaryTrackId == selectedTrackId,
+                    onClick = { onSelectSecondaryTrack(null) },
+                )
+                tracks.filter { it.id != selectedTrackId }.forEach { track ->
+                    SelectionRow(
+                        label = subtitleTrackLabel(track),
+                        selected = secondaryTrackId == track.id && track.id != selectedTrackId,
+                        maxLines = Int.MAX_VALUE,
+                        supportingText = subtitleTrackSupportingText(track),
+                        onClick = { onSelectSecondaryTrack(track.id) },
+                    )
+                }
             }
             if (tracks.isEmpty()) {
                 Text(
@@ -247,6 +277,17 @@ internal fun PlayerSubtitleAppearancePanel(
             }
         }
     }
+}
+
+private fun subtitleTrackLabel(track: MediaTrack): String =
+    track.externalFileName?.substringAfterLast('/')?.substringAfterLast('\\') ?: track.label
+
+private fun subtitleTrackSupportingText(track: MediaTrack): String? {
+    val parts = listOfNotNull(
+        track.language?.takeIf { it.isNotBlank() },
+        track.codec?.takeIf { it.isNotBlank() },
+    )
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 @Composable

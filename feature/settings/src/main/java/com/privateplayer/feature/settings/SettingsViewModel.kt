@@ -10,8 +10,10 @@ import com.privateplayer.core.common.di.IoDispatcher
 import com.privateplayer.core.playback.PlaybackEngineProvider
 import com.privateplayer.domain.model.AppLockTimeout
 import com.privateplayer.domain.model.AppSettings
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.LeavePlayerAction
 import com.privateplayer.domain.model.OperationOutcome
+import com.privateplayer.domain.model.PlayMode
 import com.privateplayer.domain.model.PlaybackProgressMode
 import com.privateplayer.domain.model.PlayerOrientationMode
 import com.privateplayer.domain.model.StorageUsage
@@ -140,6 +142,12 @@ class SettingsViewModel @Inject constructor(
     fun setLeavePlayerAction(action: LeavePlayerAction) =
         launchSetting { settingsRepository.setLeavePlayerAction(action) }
 
+    fun setHardwareDecoderMode(mode: HardwareDecoderMode) =
+        launchSetting { settingsRepository.setHardwareDecoderMode(mode) }
+
+    fun setPlayMode(mode: PlayMode) =
+        launchSetting { settingsRepository.setPlayMode(mode) }
+
     fun setSecureScreen(enabled: Boolean) = launchSetting { settingsRepository.setSecureScreen(enabled) }
 
     fun setAppLockEnabled(enabled: Boolean) {
@@ -174,6 +182,8 @@ class SettingsViewModel @Inject constructor(
     fun setSubtitleFontStyle(style: SubtitleFontStyle) = launchSetting { settingsRepository.setSubtitleFontStyle(style) }
     fun setSubtitleVerticalOffset(percent: Int) = launchSetting { settingsRepository.setSubtitleVerticalOffset(percent) }
     fun setSubtitleOverrideAss(enabled: Boolean) = launchSetting { settingsRepository.setSubtitleOverrideAss(enabled) }
+    fun setSubtitleOutlineWidth(width: Int) = launchSetting { settingsRepository.setSubtitleOutlineWidth(width) }
+    fun setSubtitleShadowEnabled(enabled: Boolean) = launchSetting { settingsRepository.setSubtitleShadowEnabled(enabled) }
 
     fun setSubtitleBackground(background: SubtitleBackground) =
         launchSetting { settingsRepository.setSubtitleBackground(background) }

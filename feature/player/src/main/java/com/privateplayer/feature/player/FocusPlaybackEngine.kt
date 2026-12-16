@@ -10,8 +10,12 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.privateplayer.core.playback.MediaChapter
 import com.privateplayer.core.playback.PlaybackEngine
 import com.privateplayer.core.playback.PlaybackSource
+import com.privateplayer.core.playback.VideoColorAdjustment
+import com.privateplayer.core.playback.VideoTransform
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.core.playback.session.QueueNavigationSource
 import com.privateplayer.core.playback.session.QueueNavigationState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +39,9 @@ internal class FocusPlaybackEngine(
     private var resumeOnGain = false
     private var noisyRegistered = false
     @Volatile private var closing = false
+
+    /** 是否已进入关闭流程；供会话注册表拒绝继续分发操作。 */
+    internal val isClosing: Boolean get() = closing
     private var released = false
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
@@ -103,6 +110,27 @@ internal class FocusPlaybackEngine(
         }
         return granted
     }
+
+    override val chapters: StateFlow<List<MediaChapter>> get() = delegate.chapters
+
+    override fun setHardwareDecoderMode(mode: HardwareDecoderMode) = delegate.setHardwareDecoderMode(mode)
+
+    override fun setAudioDelay(delayMs: Long) = delegate.setAudioDelay(delayMs)
+
+    override fun selectSecondarySubtitleTrack(trackId: String?) = delegate.selectSecondarySubtitleTrack(trackId)
+
+    override fun setVideoTransform(transform: VideoTransform) = delegate.setVideoTransform(transform)
+
+    override fun setVideoColor(adjustment: VideoColorAdjustment) = delegate.setVideoColor(adjustment)
+
+    override fun setDeinterlace(enabled: Boolean) = delegate.setDeinterlace(enabled)
+
+    override fun setAbLoop(aMs: Long?, bMs: Long?) = delegate.setAbLoop(aMs, bMs)
+
+    override fun stepFrame(forward: Boolean) = delegate.stepFrame(forward)
+
+    override suspend fun captureScreenshot(outputPath: String, includeSubtitles: Boolean): Result<String> =
+        delegate.captureScreenshot(outputPath, includeSubtitles)
 
     /** 更新当前队列上下集边界；Media3 适配器据此动态声明切集命令。 */
     fun updateQueueNavigation(state: QueueNavigationState) {

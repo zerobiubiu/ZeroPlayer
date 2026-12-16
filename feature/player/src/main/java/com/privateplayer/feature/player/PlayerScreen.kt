@@ -51,19 +51,23 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
-import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Brightness6
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOne
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -129,6 +133,7 @@ import com.privateplayer.domain.model.LeavePlayerAction
 import com.privateplayer.domain.model.PlayerOrientationMode
 import com.privateplayer.domain.model.VideoAspect
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -175,6 +180,10 @@ private fun PlayerScreenContent(
     val pickerUnavailableText = stringResource(R.string.player_subtitle_picker_unavailable)
     val sleepPausedText = stringResource(R.string.player_sleep_paused_hint)
     val aspectLabels = VideoAspect.entries.associateWith { stringResource(it.labelRes) }
+    val screenshotSavedText = stringResource(R.string.player_screenshot_saved)
+    val screenshotFailedFormat = stringResource(R.string.player_screenshot_failed)
+    val screenshotUnknownErrorText = stringResource(R.string.player_unknown_error)
+    val percentFeedbackFormat = stringResource(R.string.player_percent_format)
 
     var brightness by remember { mutableFloatStateOf(readBrightness(activity)) }
     var volume by remember { mutableIntStateOf(audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0) }
@@ -213,6 +222,11 @@ private fun PlayerScreenContent(
     var showMoreSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var showChapterSheet by remember { mutableStateOf(false) }
+    var showDecoderSheet by remember { mutableStateOf(false) }
+    var showVideoToolsSheet by remember { mutableStateOf(false) }
+    var showAbLoopSheet by remember { mutableStateOf(false) }
+    var showStatsSheet by remember { mutableStateOf(false) }
     var sliderScrubbing by remember { mutableStateOf(false) }
     var interactionRevision by remember { mutableIntStateOf(0) }
     var previousOverlayOpen by remember { mutableStateOf(false) }
@@ -230,7 +244,8 @@ private fun PlayerScreenContent(
         }
     }
     val anyOverlayOpen = showSubtitleSheet || editingSubtitleAppearance || editingSubtitleDelay ||
-        showAudioSheet || showAspectSheet || showMoreSheet || showSleepSheet || showQueueSheet
+        showAudioSheet || showAspectSheet || showMoreSheet || showSleepSheet || showQueueSheet ||
+        showChapterSheet || showDecoderSheet || showVideoToolsSheet || showAbLoopSheet || showStatsSheet
     val showGuide = !guideDismissed && !state.gesturePrefs.playbackGuideSeen &&
         state.mediaId > 0L && !inPip
     val controlsVisible = state.controlsVisible && !state.locked && !inPip
@@ -325,6 +340,11 @@ private fun PlayerScreenContent(
             showMoreSheet = false
             showSleepSheet = false
             showQueueSheet = false
+            showChapterSheet = false
+            showDecoderSheet = false
+            showVideoToolsSheet = false
+            showAbLoopSheet = false
+            showStatsSheet = false
             speedControl.dismiss()
             viewModel.setControlsVisible(false)
         }
@@ -668,6 +688,21 @@ private fun PlayerScreenContent(
                     PlayerGesture.LongPressEnd -> {
                         viewModel.endTemporarySpeed()
                     }
+
+                    is PlayerGesture.PinchZoom -> {
+                        val current = currentState.value.videoTransform
+                        val next = applyPinchToTransform(
+                            current = current,
+                            zoomFactor = gesture.zoomFactor,
+                            panDelta = gesture.panDelta,
+                            containerSize = gesture.containerSize,
+                        )
+                        viewModel.updateVideoTransform(next)
+                        val percent = (2.0.pow(next.zoom.toDouble()) * 100.0).roundToInt()
+                        showFeedback(percentFeedbackFormat.format(percent))
+                    }
+
+                    PlayerGesture.PinchEnd -> Unit
                 }
     }
 
@@ -733,6 +768,11 @@ private fun PlayerScreenContent(
                             showMoreSheet -> showMoreSheet = false
                             showSleepSheet -> showSleepSheet = false
                             showQueueSheet -> showQueueSheet = false
+                            showChapterSheet -> showChapterSheet = false
+                            showDecoderSheet -> showDecoderSheet = false
+                            showVideoToolsSheet -> showVideoToolsSheet = false
+                            showAbLoopSheet -> showAbLoopSheet = false
+                            showStatsSheet -> showStatsSheet = false
                             speedControl.active -> speedControl.dismiss()
                             else -> closePlayer()
                         }
@@ -826,9 +866,47 @@ private fun PlayerScreenContent(
                         onOpenMore = { interactionRevision++; showMoreSheet = true },
                         onEnterPip = if (pipSupported) ({ interactionRevision++; enterPip(); Unit }) else null,
                         hasNonDefaultState = state.sleepTimer != SleepTimerState.Off ||
-                            state.playback.aspect != state.playbackPrefs.defaultAspect,
+                            state.playback.aspect != state.playbackPrefs.defaultAspect ||
+                            !state.videoTransform.isDefault ||
+                            !state.videoColor.isDefault ||
+                            state.deinterlace ||
+                            state.abLoop.pointAMs != null ||
+                            state.audioDelayMs != 0L ||
+                            state.softwareVolume != 1.0f,
                         hasSubtitleState = state.subtitleDelayMs != 0L,
                     )
+                }
+                if (!state.videoTransform.isDefault && controlsVisible && !state.locked && !inPip) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = Spacing.xs),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            onClick = {
+                                interactionRevision++
+                                viewModel.resetVideoTransform()
+                            },
+                            shape = PlayerTokens.PillShape,
+                            color = PlayerTokens.LockScrim,
+                            contentColor = PlayerTokens.Text,
+                            modifier = Modifier.heightIn(min = PlayerTokens.MinTouchTarget),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                            ) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, tint = PlayerTokens.Text)
+                                Spacer(Modifier.width(Spacing.xs))
+                                Text(
+                                    text = stringResource(R.string.player_reset_video_transform),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = PlayerTokens.Text,
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 AnimatedVisibility(visible = controlsVisible, enter = fadeIn(), exit = fadeOut()) {
@@ -860,6 +938,8 @@ private fun PlayerScreenContent(
                         speedControl = { modifier -> PlayerSpeedButton(state.playback.speed, speedControl, modifier) },
                         onOpenQueue = { interactionRevision++; showQueueSheet = true },
                         onLock = { interactionRevision++; viewModel.toggleLock() },
+                        chapters = state.chapters,
+                        abLoop = state.abLoop,
                     )
                 }
             }
@@ -878,6 +958,8 @@ private fun PlayerScreenContent(
                         verticalOffset = viewModel::setSubtitleVerticalOffset,
                         overrideAss = viewModel::setSubtitleOverrideAss,
                         preview = viewModel::previewSubtitleStyle,
+                        outlineWidth = viewModel::setSubtitleOutlineWidth,
+                        shadowEnabled = viewModel::setSubtitleShadowEnabled,
                     )
                 },
                 onResetAll = viewModel::resetSubtitleAppearance,
@@ -954,34 +1036,18 @@ private fun PlayerScreenContent(
     }
 
     if (showAudioSheet) {
-        ActionSheet(
-            title = stringResource(R.string.player_audio_sheet_title),
-            immersive = true,
-            actions = if (state.audioTracks.isEmpty()) {
-                listOf(
-                    SheetAction(
-                        label = stringResource(R.string.player_audio_none),
-                        icon = Icons.AutoMirrored.Outlined.VolumeOff,
-                        kind = SheetActionKind.Status,
-                        enabled = false,
-                        onClick = {},
-                    ),
-                )
-            } else {
-                state.audioTracks.map { track ->
-                    SheetAction(
-                        label = track.label,
-                        icon = Icons.AutoMirrored.Outlined.VolumeUp,
-                        kind = SheetActionKind.SingleChoice,
-                        selected = track.id == state.selectedAudioTrackId,
-                        supportingText = track.codec,
-                        onClick = {
-                            viewModel.selectAudioTrack(track.id)
-                            showAudioSheet = false
-                        },
-                    )
-                }
+        AudioControlSheet(
+            tracks = state.audioTracks,
+            selectedTrackId = state.selectedAudioTrackId,
+            audioDelayMs = state.audioDelayMs,
+            softwareVolume = state.softwareVolume,
+            onSelectTrack = { trackId ->
+                viewModel.selectAudioTrack(trackId)
+                showAudioSheet = false
             },
+            onAdjustDelay = viewModel::adjustAudioDelay,
+            onResetDelay = viewModel::resetAudioDelay,
+            onVolumeChange = viewModel::setSoftwareVolume,
             onDismiss = { showAudioSheet = false },
         )
     }
@@ -1008,8 +1074,96 @@ private fun PlayerScreenContent(
                     showMoreSheet = false
                     showSleepSheet = true
                 },
+                onOpenChapters = {
+                    showMoreSheet = false
+                    showChapterSheet = true
+                },
+                onOpenDecoder = {
+                    showMoreSheet = false
+                    showDecoderSheet = true
+                },
+                onOpenVideoTools = {
+                    showMoreSheet = false
+                    showVideoToolsSheet = true
+                },
+                onOpenAbLoop = {
+                    showMoreSheet = false
+                    showAbLoopSheet = true
+                },
+                onScreenshot = {
+                    showMoreSheet = false
+                    viewModel.captureScreenshot { result ->
+                        result.fold(
+                            onSuccess = { _ -> showFeedback(screenshotSavedText) },
+                            onFailure = { error ->
+                                val reason = error.message?.takeIf { it.isNotBlank() } ?: screenshotUnknownErrorText
+                                showFeedback(screenshotFailedFormat.format(reason))
+                            },
+                        )
+                    }
+                },
+                onOpenStats = {
+                    showMoreSheet = false
+                    viewModel.refreshDiagnostics()
+                    showStatsSheet = true
+                },
             ),
             onDismiss = { showMoreSheet = false },
+        )
+    }
+
+    if (showChapterSheet) {
+        ChapterSheet(
+            chapters = state.chapters,
+            onSelectChapter = { chapter ->
+                viewModel.jumpToChapter(chapter)
+                showChapterSheet = false
+            },
+            onDismiss = { showChapterSheet = false },
+        )
+    }
+
+    if (showDecoderSheet) {
+        DecoderModeSheet(
+            current = state.playbackPrefs.hardwareDecoderMode,
+            onSelect = { mode ->
+                viewModel.setHardwareDecoderMode(mode)
+                showDecoderSheet = false
+            },
+            onDismiss = { showDecoderSheet = false },
+        )
+    }
+
+    if (showVideoToolsSheet) {
+        VideoToolsSheet(
+            transform = state.videoTransform,
+            color = state.videoColor,
+            deinterlace = state.deinterlace,
+            onRotate90 = viewModel::rotateVideo90,
+            onToggleMirror = viewModel::toggleVideoMirror,
+            onDeinterlaceChange = viewModel::setDeinterlace,
+            onColorChange = viewModel::updateVideoColor,
+            onResetTransform = viewModel::resetVideoTransform,
+            onResetColor = viewModel::resetVideoColor,
+            onStepFrame = viewModel::stepFrame,
+            onDismiss = { showVideoToolsSheet = false },
+        )
+    }
+
+    if (showAbLoopSheet) {
+        AbLoopSheet(
+            abLoop = state.abLoop,
+            onSetPointA = viewModel::setAbLoopPointA,
+            onSetPointB = viewModel::setAbLoopPointB,
+            onClear = viewModel::clearAbLoop,
+            onDismiss = { showAbLoopSheet = false },
+        )
+    }
+
+    if (showStatsSheet) {
+        PlayerStatsSheet(
+            diagnostics = state.diagnostics,
+            onDismiss = { showStatsSheet = false },
         )
     }
 
@@ -1082,9 +1236,11 @@ private fun PlayerScreenContent(
         SubtitleSheet(
             tracks = state.subtitleTracks,
             selectedTrackId = state.selectedSubtitleTrackId,
+            secondaryTrackId = state.secondarySubtitleTrackId,
             subtitleDelayMs = state.subtitleDelayMs,
             delayStepMs = state.subtitlePrefs.delayStepMs,
             onSelectTrack = viewModel::selectSubtitleTrack,
+            onSelectSecondaryTrack = viewModel::selectSecondarySubtitleTrack,
             onImportSubtitle = {
                 showSubtitleSheet = false
                 try {
@@ -1140,6 +1296,12 @@ fun moreSheetActions(
     onOpenAudio: () -> Unit,
     onOpenAspect: () -> Unit,
     onOpenSleepTimer: (() -> Unit)? = null,
+    onOpenChapters: () -> Unit = {},
+    onOpenDecoder: () -> Unit = {},
+    onOpenVideoTools: () -> Unit = {},
+    onOpenAbLoop: () -> Unit = {},
+    onScreenshot: () -> Unit = {},
+    onOpenStats: () -> Unit = {},
 ): List<SheetAction> = buildList {
     add(
         SheetAction(
@@ -1186,6 +1348,61 @@ fun moreSheetActions(
             ),
         )
     }
+    if (state.chapters.isNotEmpty()) {
+        add(
+            SheetAction(
+                label = stringResource(R.string.player_chapters),
+                icon = Icons.AutoMirrored.Outlined.PlaylistPlay,
+                kind = SheetActionKind.Navigation,
+                onClick = onOpenChapters,
+            ),
+        )
+    }
+    add(
+        SheetAction(
+            label = stringResource(R.string.player_decoder_mode),
+            icon = Icons.Outlined.Memory,
+            kind = SheetActionKind.Navigation,
+            supportingText = stringResource(state.playbackPrefs.hardwareDecoderMode.labelRes),
+            onClick = onOpenDecoder,
+        ),
+    )
+    val videoToolsAdjusted = !state.videoTransform.isDefault ||
+        !state.videoColor.isDefault ||
+        state.deinterlace
+    add(
+        SheetAction(
+            label = stringResource(R.string.player_video_tools),
+            icon = Icons.Outlined.Tune,
+            kind = SheetActionKind.Navigation,
+            supportingText = if (videoToolsAdjusted) stringResource(R.string.player_video_tools_adjusted) else null,
+            onClick = onOpenVideoTools,
+        ),
+    )
+    add(
+        SheetAction(
+            label = stringResource(R.string.player_ab_loop),
+            icon = Icons.Outlined.Repeat,
+            kind = SheetActionKind.Navigation,
+            onClick = onOpenAbLoop,
+        ),
+    )
+    add(
+        SheetAction(
+            label = stringResource(R.string.player_screenshot),
+            icon = Icons.Outlined.CameraAlt,
+            kind = SheetActionKind.Action,
+            onClick = onScreenshot,
+        ),
+    )
+    add(
+        SheetAction(
+            label = stringResource(R.string.player_media_stats),
+            icon = Icons.Outlined.Info,
+            kind = SheetActionKind.Navigation,
+            onClick = onOpenStats,
+        ),
+    )
 }
 
 
