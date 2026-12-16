@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +83,22 @@ private data class QuickAction(
     val onClick: () -> Unit,
 )
 
+/** 左滑快捷操作项；文件夹与非视频文件不提供“详情”。 */
+internal enum class SwipeQuickAction { Details, Move, Delete }
+
+internal fun swipeQuickActions(
+    entry: FileTreeEntry,
+    selectionMode: Boolean,
+    enabled: Boolean,
+): List<SwipeQuickAction> {
+    if (selectionMode || !enabled) return emptyList()
+    return buildList {
+        if (entry.isVideo && !entry.isDirectory) add(SwipeQuickAction.Details)
+        add(SwipeQuickAction.Move)
+        add(SwipeQuickAction.Delete)
+    }
+}
+
 /**
  * 文件行（F-28/F-41）：普通态单击打开、长按进入多选；多选态单击/长按切换选中。
  * 视频行展示百分比进度与进度条；支持紧凑/缩略图双视图，左滑露出详情/移动/删除。
@@ -101,33 +118,46 @@ internal fun FileTreeRow(
     onQuickDetails: (() -> Unit)? = null,
     onQuickMove: (() -> Unit)? = null,
     onQuickDelete: (() -> Unit)? = null,
+    swipeOpened: Boolean = false,
+    onSwipeOpenChange: (Boolean) -> Unit = {},
 ) {
     var menuEntry by remember { mutableStateOf<FileTreeEntry?>(null) }
     val menuLabel = stringResource(R.string.home_row_menu)
     val progressPercent = remember(entry.isDirectory, entry.isVideo, entry.durationMs, entry.playbackPositionMs) {
         videoProgressPercent(entry)
     }
-    val revealWidth = 48.dp
+    val isThumbnailVideo = viewMode == HomeViewMode.THUMBNAIL && entry.isVideo
+    val revealWidth = 56.dp
     val density = LocalDensity.current
-    val revealPx = with(density) { revealWidth.toPx() }
     val offset = remember(entry.path) { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val currentOnSwipeOpenChange by rememberUpdatedState(onSwipeOpenChange)
     val detailsLabel = stringResource(R.string.home_swipe_details)
     val moveLabel = stringResource(R.string.home_swipe_move)
     val deleteLabel = stringResource(R.string.home_swipe_delete)
-    val quickActions = if (selectionMode || !enabled) {
-        emptyList()
-    } else {
-        listOf(
-            QuickAction(detailsLabel, Icons.Outlined.Info) { onQuickDetails?.invoke() ?: onAction(entry, FileAction.Details) },
-            QuickAction(moveLabel, Icons.AutoMirrored.Outlined.DriveFileMove) { onQuickMove?.invoke() ?: onAction(entry, FileAction.Move) },
-            QuickAction(deleteLabel, Icons.Outlined.Delete, destructive = true) { onQuickDelete?.invoke() ?: onAction(entry, FileAction.Delete) },
-        )
+    val quickActions = swipeQuickActions(entry, selectionMode, enabled).map { action ->
+        when (action) {
+            SwipeQuickAction.Details -> QuickAction(detailsLabel, Icons.Outlined.Info) {
+                onQuickDetails?.invoke() ?: onAction(entry, FileAction.Details)
+            }
+            SwipeQuickAction.Move -> QuickAction(moveLabel, Icons.AutoMirrored.Outlined.DriveFileMove) {
+                onQuickMove?.invoke() ?: onAction(entry, FileAction.Move)
+            }
+            SwipeQuickAction.Delete -> QuickAction(deleteLabel, Icons.Outlined.Delete, destructive = true) {
+                onQuickDelete?.invoke() ?: onAction(entry, FileAction.Delete)
+            }
+        }
     }
     val actionsWidthPx = with(density) { (revealWidth * quickActions.size).toPx() }
 
     LaunchedEffect(selectionMode, enabled, quickActions.size) {
-        if (selectionMode || !enabled || quickActions.isEmpty()) offset.animateTo(0f)
+        if (selectionMode || !enabled || quickActions.isEmpty()) {
+            offset.animateTo(0f)
+            currentOnSwipeOpenChange(false)
+        }
+    }
+    LaunchedEffect(swipeOpened) {
+        if (!swipeOpened && offset.value < 0f) offset.animateTo(0f)
     }
 
     Box(
@@ -144,12 +174,16 @@ internal fun FileTreeRow(
                     },
                     onDragEnd = {
                         scope.launch {
-                            offset.animateTo(if (offset.value < -actionsWidthPx * 0.35f) -actionsWidthPx else 0f)
+                            val open = offset.value < -actionsWidthPx * 0.35f
+                            offset.animateTo(if (open) -actionsWidthPx else 0f)
+                            currentOnSwipeOpenChange(open)
                         }
                     },
                     onDragCancel = {
                         scope.launch {
-                            offset.animateTo(if (offset.value < -actionsWidthPx * 0.35f) -actionsWidthPx else 0f)
+                            val open = offset.value < -actionsWidthPx * 0.35f
+                            offset.animateTo(if (open) -actionsWidthPx else 0f)
+                            currentOnSwipeOpenChange(open)
                         }
                     },
                 )
@@ -180,7 +214,10 @@ internal fun FileTreeRow(
                             .fillMaxHeight()
                             .background(container)
                             .clickable {
-                                scope.launch { offset.animateTo(0f) }
+                                scope.launch {
+                                    offset.animateTo(0f)
+                                    currentOnSwipeOpenChange(false)
+                                }
                                 action.onClick()
                             }
                             .semantics(mergeDescendants = true) { contentDescription = action.label }
@@ -227,7 +264,10 @@ internal fun FileTreeRow(
                         ),
                         onClick = {
                             if (!selectionMode && offset.value < -1f) {
-                                scope.launch { offset.animateTo(0f) }
+                                scope.launch {
+                                    offset.animateTo(0f)
+                                    currentOnSwipeOpenChange(false)
+                                }
                             } else if (selectionMode) {
                                 onToggleSelect()
                             } else {
@@ -249,7 +289,7 @@ internal fun FileTreeRow(
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                         )
-                    } else if (entry.isVideo && viewMode == HomeViewMode.THUMBNAIL) {
+                    } else if (isThumbnailVideo) {
                         MediaThumbnail(
                             thumbnailFile = thumbnailFile,
                             fallbackKey = entry.mediaId ?: entry.path.hashCode().toLong(),
@@ -276,26 +316,35 @@ internal fun FileTreeRow(
                 supportingContent = if (entry.isDirectory) null else {
                     {
                         Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                            val subtitle = if (entry.isVideo && entry.durationMs > 0L) {
-                                stringResource(
-                                    R.string.home_video_row_duration_size,
-                                    formatDuration(entry.durationMs),
+                            if (isThumbnailVideo) {
+                                Text(
                                     formatBytes(entry.sizeBytes),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyMedium.tabular(),
                                 )
                             } else {
-                                stringResource(R.string.home_file_row_format, formatBytes(entry.sizeBytes))
-                            }
-                            Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.tabular())
-                            if (progressPercent != null && progressPercent > 0) {
-                                LinearProgressIndicator(
-                                    progress = { progressPercent / 100f },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(2.dp)),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                )
+                                val subtitle = if (entry.isVideo && entry.durationMs > 0L) {
+                                    stringResource(
+                                        R.string.home_video_row_duration_size,
+                                        formatDuration(entry.durationMs),
+                                        formatBytes(entry.sizeBytes),
+                                    )
+                                } else {
+                                    stringResource(R.string.home_file_row_format, formatBytes(entry.sizeBytes))
+                                }
+                                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.tabular())
+                                if (progressPercent != null && progressPercent > 0) {
+                                    LinearProgressIndicator(
+                                        progress = { progressPercent / 100f },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .clip(RoundedCornerShape(2.dp)),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    )
+                                }
                             }
                         }
                     }

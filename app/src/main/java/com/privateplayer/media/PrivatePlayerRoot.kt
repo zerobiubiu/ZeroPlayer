@@ -530,10 +530,12 @@ fun PrivatePlayerRoot(
             }
             if (lockScreenVisible) {
                 BackHandler { }
-                AppLockGate(
-                    onUnlocked = { savedLock.value = false },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                PrivatePlayerTheme(darkTheme = true) {
+                    AppLockGate(
+                        onUnlocked = { savedLock.value = false },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }

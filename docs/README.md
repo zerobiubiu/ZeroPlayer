@@ -80,6 +80,7 @@
 | [0046](changes/0046-remove-home-continue-watching.md) | 1.6.1 移除首页顶部「继续观看」条带及相关数据接口，直接展示当前目录列表 |
 | [0047](changes/0047-landscape-player-fullscreen.md) | 1.6.2 横屏/非 Compact 宽度下播放页隐藏左侧导航轨，视频铺满窗口 |
 | [0048](changes/0048-web-listener-test-port-release.md) | 稳定 Web 上传监听端口释放测试：Linux 关闭连接短暂 `FIN_WAIT_2` 时等待端口释放后重试绑定 |
+| [0049](changes/0049-p0-ui-safety-fixes.md) | 第 1 批 P0 UI 止血与数据安全修复：立即删除确认、Web 回收站与口令限流、存储口径、播放器浮层/居中/PiP/锁屏、浅色对比度与首页去重 |
 
 ### troubleshooting/（长期可复现的问题）
 

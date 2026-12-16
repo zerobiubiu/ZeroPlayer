@@ -96,6 +96,8 @@ import com.privateplayer.core.common.format.formatBytes
 import com.privateplayer.core.common.format.formatDuration
 import com.privateplayer.core.design.R as DesignR
 import com.privateplayer.core.design.components.AppTopBar
+import com.privateplayer.core.design.components.ConfirmDialog
+import com.privateplayer.core.design.components.DeleteDialog
 import com.privateplayer.core.design.components.EmptyState
 import com.privateplayer.core.design.components.ErrorState
 import com.privateplayer.core.design.components.FileAction
@@ -104,13 +106,13 @@ import com.privateplayer.core.design.components.MediaThumbnail
 import com.privateplayer.core.design.components.MoveDialog
 import com.privateplayer.core.design.components.NameDialog
 import com.privateplayer.core.design.components.SelectionTopBar
-import com.privateplayer.core.design.theme.PrismAmber
 import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.domain.model.HomeSortOption
 import com.privateplayer.domain.model.HomeViewMode
 import com.privateplayer.domain.model.Media
+import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.repository.FileTreeEntry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -135,6 +137,7 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingMessage by remember { mutableStateOf<HomeMessage?>(null) }
     var dialog by remember(state.currentDirectory) { mutableStateOf<HomeDialog?>(null) }
+    var openedSwipePath by remember(state.currentDirectory) { mutableStateOf<String?>(null) }
     val selection = rememberSaveable(saver = selectionSaver) { mutableStateMapOf<String, FileTreeEntry>() }
     var selectionDirectory by rememberSaveable { mutableStateOf(state.currentDirectory) }
     val scrollStates = remember { mutableMapOf<String, LazyListState>() }
@@ -153,7 +156,13 @@ fun HomeScreen(
         } else summary
     }
 
-    LaunchedEffect(selectionMode) { onSelectionModeChange(selectionMode) }
+    LaunchedEffect(selectionMode) {
+        onSelectionModeChange(selectionMode)
+        if (selectionMode) openedSwipePath = null
+    }
+    LaunchedEffect(state.searching) {
+        if (state.searching) openedSwipePath = null
+    }
     DisposableEffect(Unit) { onDispose { onSelectionModeChange(false) } }
 
     LaunchedEffect(state.currentDirectory, state.isLoading) {
@@ -188,15 +197,11 @@ fun HomeScreen(
         viewModel.navigateUp()
     }
 
-    fun onFileAction(entry: FileTreeEntry, action: FileAction) {
-        when (action) {
-            FileAction.Details -> viewModel.resolveVideo(entry, onOpenMedia)
-            FileAction.Export -> onExportFile(entry.path, entry.name)
-            FileAction.Share -> onShareFile(entry.path)
-            FileAction.Rename -> dialog = HomeDialog.Rename(entry)
-            FileAction.Move -> dialog = HomeDialog.Move(entry)
-            FileAction.Delete -> viewModel.delete(entry)
-            FileAction.FileInfo -> error("Unexpected home menu action: $action")
+    fun requestDelete(entry: FileTreeEntry) {
+        if (deleteNeedsConfirmation(state.trashRetention)) {
+            dialog = HomeDialog.Delete(entry)
+        } else {
+            viewModel.delete(entry)
         }
     }
 
@@ -204,6 +209,26 @@ fun HomeScreen(
         val failures = result.failed.mapTo(mutableSetOf()) { it.first }
         selection.keys.retainAll(failures)
         pendingMessage = HomeMessage.BatchDone(result)
+    }
+
+    fun requestBatchDelete(entries: List<FileTreeEntry>) {
+        if (deleteNeedsConfirmation(state.trashRetention)) {
+            dialog = HomeDialog.BatchDelete(entries)
+        } else {
+            viewModel.deleteBatch(entries, ::handleBatchResult)
+        }
+    }
+
+    fun onFileAction(entry: FileTreeEntry, action: FileAction) {
+        when (action) {
+            FileAction.Details -> viewModel.resolveVideo(entry, onOpenMedia)
+            FileAction.Export -> onExportFile(entry.path, entry.name)
+            FileAction.Share -> onShareFile(entry.path)
+            FileAction.Rename -> dialog = HomeDialog.Rename(entry)
+            FileAction.Move -> dialog = HomeDialog.Move(entry)
+            FileAction.Delete -> requestDelete(entry)
+            FileAction.FileInfo -> error("Unexpected home menu action: $action")
+        }
     }
 
     BackHandler(enabled = selectionMode || state.searching || state.currentDirectory.isNotEmpty()) {
@@ -268,7 +293,7 @@ fun HomeScreen(
                     onAction = ::onFileAction,
                     onBatchMove = { dialog = HomeDialog.BatchMove(selectedEntries) },
                     onBatchDelete = {
-                        viewModel.deleteBatch(selectedEntries, ::handleBatchResult)
+                        requestBatchDelete(selectedEntries)
                     },
                 )
             }
@@ -466,7 +491,15 @@ fun HomeScreen(
                             },
                             onQuickDetails = { onFileAction(entry, FileAction.Details) },
                             onQuickMove = { dialog = HomeDialog.Move(entry) },
-                            onQuickDelete = { viewModel.delete(entry) },
+                            onQuickDelete = { requestDelete(entry) },
+                            swipeOpened = openedSwipePath == entry.path,
+                            onSwipeOpenChange = { opened ->
+                                if (opened) {
+                                    openedSwipePath = entry.path
+                                } else if (openedSwipePath == entry.path) {
+                                    openedSwipePath = null
+                                }
+                            },
                             onAction = ::onFileAction,
                         )
                     }
@@ -527,7 +560,27 @@ fun HomeScreen(
             )
         }
 
-        is HomeDialog.Delete, is HomeDialog.BatchDelete -> Unit
+        is HomeDialog.Delete -> DeleteDialog(
+            entry = active.entry,
+            onDismiss = { dialog = null },
+            onConfirm = {
+                dialog = null
+                selection.clear()
+                viewModel.delete(active.entry)
+            },
+        )
+
+        is HomeDialog.BatchDelete -> ConfirmDialog(
+            title = stringResource(R.string.home_batch_delete_title, active.entries.size),
+            message = stringResource(R.string.home_batch_delete_message),
+            confirmLabel = stringResource(R.string.home_batch_delete),
+            destructive = true,
+            onDismiss = { dialog = null },
+            onConfirm = {
+                dialog = null
+                viewModel.deleteBatch(active.entries, ::handleBatchResult)
+            },
+        )
 
         is HomeDialog.BatchFailures -> AlertDialog(
             onDismissRequest = { dialog = null },
@@ -548,6 +601,10 @@ fun HomeScreen(
         null -> Unit
     }
 }
+
+/** 立即永久删除模式下删除不可逆，必须先确认；其余保留策略移入回收站可撤销。 */
+internal fun deleteNeedsConfirmation(retention: TrashRetention): Boolean =
+    retention == TrashRetention.IMMEDIATE
 
 private val selectionSaver = listSaver<SnapshotStateMap<String, FileTreeEntry>, String>(
     save = { map -> map.values.map(::encodeSelection) },
@@ -609,11 +666,7 @@ private fun GlobalSearchResultRow(
             result.parentPath.split('/').joinToString(" / "),
         )
     }
-    val meta = if (media.durationMs > 0L) {
-        "$location · ${formatDuration(media.durationMs)}"
-    } else {
-        "$location · ${formatBytes(media.sizeBytes)}"
-    }
+    val meta = "$location · ${formatBytes(media.sizeBytes)}"
     ListItem(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         leadingContent = {
@@ -623,7 +676,6 @@ private fun GlobalSearchResultRow(
                 cornerRadius = Radius.preview,
                 durationText = if (media.durationMs > 0L) formatDuration(media.durationMs) else null,
                 progress = media.progress.takeIf { media.hasProgress },
-                isFavorite = media.isFavorite,
                 modifier = Modifier.width(72.dp).height(40.dp),
             )
         },
@@ -636,7 +688,7 @@ private fun GlobalSearchResultRow(
                 Icon(
                     Icons.Filled.Favorite,
                     contentDescription = stringResource(DesignR.string.design_favorite),
-                    tint = PrismAmber,
+                    tint = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.size(18.dp),
                 )
             }

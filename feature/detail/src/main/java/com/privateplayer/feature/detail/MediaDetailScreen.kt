@@ -286,7 +286,7 @@ fun MediaDetailScreen(
                                     contentDescription = stringResource(
                                         if (media.isFavorite) R.string.detail_unfavorite else R.string.detail_favorite,
                                     ),
-                                    tint = if (media.isFavorite) PrismAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (media.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
