@@ -23,6 +23,24 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val MILLIS_PER_DAY = 86_400_000L
+
+/**
+ * 回收站条目距离过期清理的剩余天数（向上取整）；立即删除策略返回 null，已到期返回 0。
+ */
+internal fun remainingRetentionDays(
+    deletedAtMs: Long,
+    retention: TrashRetention,
+    nowMs: Long = System.currentTimeMillis(),
+): Int? {
+    val days = retention.days ?: return null
+    val remainingMs = (deletedAtMs + days.toLong() * MILLIS_PER_DAY - nowMs).coerceAtLeast(0L)
+    if (remainingMs == 0L) return 0
+    return ((remainingMs - 1L) / MILLIS_PER_DAY + 1L)
+        .coerceAtMost(Int.MAX_VALUE.toLong())
+        .toInt()
+}
+
 data class TrashMessage(@StringRes val res: Int, val args: List<String> = emptyList())
 
 data class TrashUiState(
@@ -73,6 +91,18 @@ class TrashViewModel @Inject constructor(
         action = { trashRepository.deletePermanently(entry.id) },
     )
 
+    fun restoreBatch(entries: List<TrashEntry>) = performBatch(
+        entries = entries,
+        successRes = R.string.trash_batch_restore_done,
+        action = { trashRepository.restore(it.id) },
+    )
+
+    fun deletePermanentlyBatch(entries: List<TrashEntry>) = performBatch(
+        entries = entries,
+        successRes = R.string.trash_batch_delete_done,
+        action = { trashRepository.deletePermanently(it.id) },
+    )
+
     fun empty() = perform(
         success = TrashMessage(R.string.trash_empty_done),
         action = { trashRepository.empty() },
@@ -91,6 +121,44 @@ class TrashViewModel @Inject constructor(
                 throw error
             } catch (error: Exception) {
                 TrashMessage(R.string.trash_action_failed, listOf(error.message.orEmpty()))
+            }
+            local.value = Local(working = false, message = message)
+        }
+    }
+
+    /** 批量操作逐项串行执行，全部结束后按成功/失败数量给出汇总提示。 */
+    private fun performBatch(
+        entries: List<TrashEntry>,
+        @StringRes successRes: Int,
+        action: suspend (TrashEntry) -> OperationOutcome,
+    ) {
+        if (entries.isEmpty() || local.value.working) return
+        local.value = local.value.copy(working = true)
+        viewModelScope.launch {
+            var succeeded = 0
+            val failures = mutableListOf<String>()
+            for (entry in entries) {
+                try {
+                    when (val outcome = withContext(ioDispatcher) { action(entry) }) {
+                        is OperationOutcome.Success -> succeeded++
+                        is OperationOutcome.Failure -> failures += outcome.message
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    failures += error.message.orEmpty()
+                }
+            }
+            val message = when {
+                failures.isEmpty() -> TrashMessage(successRes, listOf(succeeded.toString()))
+                succeeded == 0 -> TrashMessage(
+                    R.string.trash_action_failed,
+                    listOf(failures.joinToString("; ")),
+                )
+                else -> TrashMessage(
+                    R.string.trash_batch_partial_failed,
+                    listOf(succeeded.toString(), failures.size.toString(), failures.joinToString("; ")),
+                )
             }
             local.value = Local(working = false, message = message)
         }

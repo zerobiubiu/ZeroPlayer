@@ -22,6 +22,10 @@
     <string name="settings_detail_seek_off">滑动调进度已关</string>
     <string name="settings_detail_haptics_on">震动开</string>
     <string name="settings_detail_haptics_off">震动关</string>
+    <string name="settings_detail_import_thumbnails_on">缩略图开</string>
+    <string name="settings_detail_import_thumbnails_off">缩略图关</string>
+    <string name="settings_detail_import_duplicates_on">重复检测开</string>
+    <string name="settings_detail_import_duplicates_off">重复检测关</string>
     <string name="settings_detail_video_usage_format">%1$d 个视频 · %2$s</string>
     <string name="settings_detail_version_format">版本 %1$s · %2$s</string>
 
@@ -114,17 +118,32 @@
     <string name="trash_empty">回收站为空</string>
     <string name="trash_summary">%1$d 项 · 占用 %2$s</string>
     <string name="trash_entry_meta">%1$s · %2$s · %3$s</string>
+    <string name="trash_entry_meta_with_retention">%1$s · %2$s</string>
+    <string name="trash_remaining_days">剩余 %1$d 天</string>
+    <string name="trash_retention_soon">即将清理</string>
+    <string name="trash_empty_immediate_retention">当前设为立即永久删除</string>
     <string name="trash_restore">还原</string>
     <string name="trash_delete_forever">彻底删除</string>
+    <string name="trash_restore_item">还原 %1$s</string>
+    <string name="trash_delete_item">彻底删除 %1$s</string>
+    <string name="trash_select_all">全选</string>
+    <string name="trash_deselect_all">取消全选</string>
+    <string name="trash_select_item">选择 %1$s</string>
+    <string name="trash_deselect_item">取消选择 %1$s</string>
     <string name="trash_empty_action">清空回收站</string>
     <string name="trash_delete_title">彻底删除？</string>
     <string name="trash_delete_message">彻底删除“%1$s”后无法恢复，相关播放进度与外挂字幕也会一并清理。</string>
     <string name="trash_delete_confirm">彻底删除</string>
+    <string name="trash_batch_delete_title">彻底删除所选？</string>
+    <string name="trash_batch_delete_message">将永久删除所选的 %1$d 项及关联字幕，无法恢复。</string>
     <string name="trash_empty_title">清空回收站？</string>
     <string name="trash_empty_message">将永久删除回收站内 %1$d 项及全部关联字幕，无法恢复。</string>
     <string name="trash_empty_confirm">全部删除</string>
     <string name="trash_restore_done">已还原</string>
     <string name="trash_delete_done">已彻底删除</string>
+    <string name="trash_batch_restore_done">已还原 %1$s 项</string>
+    <string name="trash_batch_delete_done">已彻底删除 %1$s 项</string>
+    <string name="trash_batch_partial_failed">已处理 %1$s 项，%2$s 项失败：%3$s</string>
     <string name="trash_empty_done">回收站已清空</string>
     <string name="trash_action_failed">操作失败：%1$s</string>
 

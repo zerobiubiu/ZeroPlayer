@@ -61,6 +61,26 @@ class SettingNumberTest {
     }
 
     @Test
+    fun `decimal inputs reject more than two fractional digits`() {
+        listOf("1.234", "0.001", "1,234", "2.5.1").forEach {
+            assertNull(parseSettingNumber(it, 0.25, 4.0, false))
+        }
+        assertEquals(1.25, parseSettingNumber("1.25", 0.25, 4.0, false)!!, 0.0)
+        assertEquals(2.5, parseSettingNumber("2,5", 0.25, 4.0, false)!!, 0.0)
+        assertEquals(
+            NumericEdit.Reject,
+            resolveNumericEdit(
+                "1.234",
+                savedValue = 1.0,
+                lastWrittenValue = null,
+                minimum = 0.25,
+                maximum = 4.0,
+                integerOnly = false,
+            ),
+        )
+    }
+
+    @Test
     fun `整数项拒绝小数并按范围提交`() {
         assertEquals(
             NumericEdit.Reject,

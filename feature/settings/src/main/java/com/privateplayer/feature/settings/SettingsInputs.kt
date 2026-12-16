@@ -23,6 +23,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -32,7 +35,7 @@ import com.privateplayer.core.design.components.SettingValueRow
 
 
 private val INTEGER_PATTERN = Regex("^[0-9]+$")
-private val DECIMAL_PATTERN = Regex("^[0-9]+(?:\\.[0-9]+)?$")
+private val DECIMAL_PATTERN = Regex("^[0-9]+(?:\\.[0-9]{1,2})?$")
 
 /** 输入只接受有限数字及指定范围，避免被数据层静默截断。 */
 internal fun parseSettingNumber(raw: String, minimum: Double, maximum: Double, integerOnly: Boolean): Double? {
@@ -106,9 +109,10 @@ internal fun NumericSettingRow(
         currentOnCommit(value)
     }
 
+    val displayValue = if (unit == "×" || unit == "%") "$initialValue$unit" else "$initialValue $unit"
     SettingValueRow(
         title = title,
-        value = "$initialValue $unit",
+        value = displayValue,
         icon = Icons.Outlined.Edit,
         actionLabel = stringResource(R.string.settings_numeric_edit_value, title),
         enabled = enabled,
@@ -184,6 +188,7 @@ private fun NumericEditDialog(
                         Text(
                             text = errorText ?: rangeHint,
                             color = if (errorText != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 } else null,

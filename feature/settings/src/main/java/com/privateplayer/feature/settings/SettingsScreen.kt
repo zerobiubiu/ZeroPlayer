@@ -1,6 +1,9 @@
 package com.privateplayer.feature.settings
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,9 +17,11 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
@@ -34,6 +40,9 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,6 +51,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,10 +60,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -113,13 +127,16 @@ enum class SettingsSection(
 }
 
 /** 一级设置页：按类型分组的入口列表。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsHubScreen(
     onOpenSection: (SettingsSection) -> Unit,
     modifier: Modifier = Modifier,
+    selectedSection: SettingsSection? = null,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
     val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs.toTypedArray()) }
 
@@ -131,9 +148,14 @@ fun SettingsHubScreen(
     }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = { AppTopBar(title = stringResource(R.string.settings_title)) },
+        topBar = {
+            AppTopBar(
+                title = stringResource(R.string.settings_title),
+                scrollBehavior = scrollBehavior,
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         Box(
@@ -156,6 +178,7 @@ fun SettingsHubScreen(
                                 SettingsEntryRow(
                                     section = section,
                                     detail = sectionDetail(section, state),
+                                    selected = selectedSection == section,
                                     onClick = { onOpenSection(section) },
                                 )
                             }
@@ -172,28 +195,82 @@ private fun SettingsEntryRow(
     section: SettingsSection,
     detail: String?,
     onClick: () -> Unit,
+    selected: Boolean = false,
 ) {
     val title = stringResource(section.titleRes)
+    val containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+    val contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+    val supportingColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val leadingTint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.primary
+    val trailingTint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         modifier = Modifier
             .fillMaxWidth()
+            .background(containerColor)
+            .semantics { this.selected = selected }
             .clickable(role = Role.Button, onClickLabel = stringResource(R.string.settings_enter_section, title), onClick = onClick)
             .heightIn(min = 64.dp)
             .padding(horizontal = Spacing.lg, vertical = Spacing.md),
     ) {
-        Icon(section.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Icon(section.icon, contentDescription = null, tint = leadingTint)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text = title, style = MaterialTheme.typography.titleMedium, color = contentColor)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = supportingColor)
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = trailingTint)
+    }
+}
+
+@Composable
+private fun SettingsNavigationRow(
+    icon: ImageVector,
+    title: String,
+    detail: String?,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    val contentAlpha = if (enabled) 1f else 0.38f
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = title, onClick = onClick)
+            .heightIn(min = 64.dp)
+            .semantics(mergeDescendants = true) {}
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+            )
+            if (detail != null) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+        )
     }
 }
 
 /** 二级设置页：只保留该类型的选项。 */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSectionScreen(
     section: SettingsSection,
@@ -204,6 +281,8 @@ fun SettingsSectionScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollState = remember(section) { ScrollState(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs.toTypedArray()) }
 
@@ -215,12 +294,13 @@ fun SettingsSectionScreen(
     }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             AppTopBar(
                 title = stringResource(section.titleRes),
                 onBack = if (showBack) onBack else null,
+                scrollBehavior = scrollBehavior,
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -236,8 +316,9 @@ fun SettingsSectionScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 720.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = Spacing.contentBottom),
+                    .verticalScroll(scrollState)
+                    .navigationBarsPadding()
+                    .padding(bottom = Spacing.xl),
             ) {
                 when (section) {
                     SettingsSection.PLAYBACK -> PlaybackSettings(state, viewModel)
@@ -419,9 +500,10 @@ private fun GestureSettings(state: SettingsUiState, viewModel: SettingsViewModel
         }
     }
     SettingSection(title = stringResource(R.string.settings_gesture_guide_title)) {
+        // TextButton 自带 12dp 内容内边距，外补 4dp 使文字与分组行 Spacing.lg 左缘对齐。
         TextButton(
             onClick = { showGuide = true },
-            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.xs),
+            modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.xs),
         ) { Text(stringResource(R.string.settings_gesture_guide_view)) }
     }
     if (showGuide) {
@@ -497,6 +579,7 @@ private fun SecuritySettings(state: SettingsUiState, viewModel: SettingsViewMode
                 options = AppLockTimeout.entries,
                 labelRes = AppLockTimeout::labelRes,
                 onSelect = viewModel::setAppLockTimeout,
+                enabled = privacy.appLockEnabled,
             )
         }
     }
@@ -558,29 +641,48 @@ private fun StorageSettings(
                 labelRes = TrashRetention::labelRes,
                 onSelect = viewModel::setTrashRetention,
             )
-            InfoRow(
-                stringResource(R.string.settings_storage_trash),
-                stringResource(R.string.settings_storage_trash_usage_format, state.trashCount, formatBytes(state.trashBytes)),
+            SettingsNavigationRow(
+                icon = Icons.Outlined.DeleteSweep,
+                title = stringResource(R.string.settings_manage_trash),
+                detail = stringResource(
+                    R.string.settings_storage_trash_usage_format,
+                    state.trashCount,
+                    formatBytes(state.trashBytes),
+                ),
+                enabled = onOpenTrash != null,
+                onClick = { onOpenTrash?.invoke() },
+            )
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-                modifier = Modifier.padding(horizontal = Spacing.lg),
+                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
             ) {
-                OutlinedButton(onClick = { onOpenTrash?.invoke() }, enabled = onOpenTrash != null) {
-                    Text(stringResource(R.string.settings_manage_trash))
-                }
-                OutlinedButton(onClick = viewModel::clearThumbnailCache) {
-                    Text(stringResource(R.string.settings_clear_thumbnails))
-                }
-                OutlinedButton(onClick = viewModel::clearTemporaryFiles) {
-                    Text(stringResource(R.string.settings_clear_temp))
-                }
-                OutlinedButton(onClick = { confirmClearPlayback = true }) {
-                    Text(stringResource(R.string.settings_clear_playback_history))
-                }
+                OutlinedButton(
+                    onClick = viewModel::clearThumbnailCache,
+                    enabled = state.usage.thumbnailBytes > 0L,
+                ) { Text(stringResource(R.string.settings_clear_thumbnails)) }
+                OutlinedButton(
+                    onClick = viewModel::clearTemporaryFiles,
+                    enabled = state.usage.temporaryBytes > 0L,
+                ) { Text(stringResource(R.string.settings_clear_temp)) }
             }
             SettingsNote(stringResource(R.string.settings_clear_note))
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+            )
+            OutlinedButton(
+                onClick = { confirmClearPlayback = true },
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.xs)
+                    .fillMaxWidth(),
+            ) { Text(stringResource(R.string.settings_clear_playback_history)) }
         }
     }
     if (confirmClearPlayback) {
@@ -627,9 +729,10 @@ private fun AboutSettings(state: SettingsUiState) {
         Column {
             SettingsNote(stringResource(R.string.settings_about_product_note))
             SettingsNote(stringResource(R.string.settings_about_license_note))
+            // TextButton 自带 12dp 内容内边距，外补 4dp 使文字与分组行 Spacing.lg 左缘对齐。
             TextButton(
                 onClick = { showLicenses = true },
-                modifier = Modifier.padding(horizontal = Spacing.screenHorizontal),
+                modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.xs),
             ) { Text(stringResource(R.string.settings_about_licenses)) }
         }
     }
@@ -639,11 +742,21 @@ private fun AboutSettings(state: SettingsUiState) {
             onDismissRequest = { showLicenses = false },
             title = { Text(stringResource(R.string.settings_about_licenses_title)) },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        text = licenseText.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                val loaded = licenseText
+                if (loaded == null) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.lg),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                    }
+                } else {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        Text(
+                            text = loaded,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -687,7 +800,16 @@ private fun sectionDetail(section: SettingsSection, state: SettingsUiState): Str
         }
         if (enabled.isEmpty()) stringResource(R.string.settings_privacy_off) else enabled.joinToString(" · ")
     }
-    SettingsSection.IMPORT -> null
+    SettingsSection.IMPORT -> listOf(
+        stringResource(
+            if (state.settings.import.generateThumbnails) R.string.settings_detail_import_thumbnails_on
+            else R.string.settings_detail_import_thumbnails_off,
+        ),
+        stringResource(
+            if (state.settings.import.duplicateDetection) R.string.settings_detail_import_duplicates_on
+            else R.string.settings_detail_import_duplicates_off,
+        ),
+    ).joinToString(" · ")
     SettingsSection.STORAGE -> stringResource(
         R.string.settings_detail_video_usage_format, state.usage.mediaCount, formatBytes(state.usage.mediaBytes),
     )
