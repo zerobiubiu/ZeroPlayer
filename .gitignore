@@ -21,3 +21,7 @@ keystore.properties
 
 # 运行日志
 *.log
+
+# Wi-Fi 网页的前端依赖与本地构建目录；打进 APK 的是 data/src/main/assets/web-upload/
+web/upload/**/node_modules/
+web/upload/**/dist/

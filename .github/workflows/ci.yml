@@ -70,3 +70,23 @@ jobs:
             **/build/test-results/testDebugUnitTest/TEST-*.xml
           if-no-files-found: ignore
           retention-days: 14
+
+  web-upload:
+    name: Wi-Fi 传输页
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web/upload
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: 安装依赖
+        run: bun install --frozen-lockfile
+
+      - name: 边界、测试与构建
+        run: bun run test && bun run build

@@ -111,8 +111,12 @@ internal fun asciiFallbackFileName(displayName: String): String {
     return "$stem$ext"
 }
 
+/**
+ * 脚本只允许本机页面。Mantine 会把动态尺寸写成 style 属性，样式因此允许内联；
+ * 不允许内联脚本，页面也不再从外网取脚本、字体或图片。
+ */
 internal const val DEFAULT_WEB_CSP =
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; " +
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; " +
         "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 
 internal const val AUTH_PAGE_CSP =

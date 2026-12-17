@@ -13,7 +13,7 @@
 
 | 事件 | 工作流 | 结果 |
 |---|---|---|
-| 推送 `main`、发起 PR、手动触发 | [ci.yml](../../.github/workflows/ci.yml) | 单元测试、Lint、调试包构建；无论成功与否，收集各模块可用的 JVM 测试 HTML/JUnit XML 和 app Lint HTML，保留 14 天 |
+| 推送 `main`、发起 PR、手动触发 | [ci.yml](../../.github/workflows/ci.yml) | 单元测试、Lint、调试包构建；Wi-Fi 传输页另跑 Bun 测试、依赖边界检查和页面构建。无论成功与否，收集各模块可用的 JVM 测试 HTML/JUnit XML 和 app Lint HTML，保留 14 天 |
 | 推送 `vX.Y.Z` 标签 | [Release：准备草稿](../../.github/workflows/release.yml) | 用固定密钥构建 APK，经校验后把 APK 与摘要上传到新草稿；不公开 |
 | 在**同一个标签**上手动运行 `Release` | 同一工作流的公开作业 | 不构建、不取签名密钥；重新下载四项草稿附件并验签、核对重链接材料，全部符合才公开 |
 

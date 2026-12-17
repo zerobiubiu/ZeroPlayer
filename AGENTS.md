@@ -18,6 +18,7 @@
 ## 验证
 
 - 日常验证：`./gradlew testDebugUnitTest lintDebug`。需要 JAVA_HOME 指向 JDK 17+，SDK 需 Platform 37 与 Build-Tools 36.0.0。
+- Wi-Fi 传输页在 `web/upload/`：用 `bun run test` 和 `bun run build`，不用 npm。`bun test` 是 Bun 自带的测试器，不会跑这套 Vitest。Gradle 不运行 Bun。
 - 结束打包只打 release：`:app:assembleRelease`。不打 debug 包。本机有 `keystore.properties` 时用发行密钥签名；没有时 Gradle 会退回调试签名，那不是正式发行包。
 - 静态检查跑根任务 `lintDebug`：只跑 `:app:lintDebug` 覆盖不到库模块自身的清单与 API 检查。
 - 设备测试 `connected*AndroidTest` 结束时会卸载应用并清空私有数据，默认拦截；只在可丢弃模拟器上加 `-PallowDestructiveConnectedTests=true`。
