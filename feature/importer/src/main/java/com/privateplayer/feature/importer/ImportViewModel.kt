@@ -71,11 +71,6 @@ class ImportViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ImportPreferences())
 
-    val wifiRequirePin: StateFlow<Boolean> = settingsRepository.observeSettings()
-        .map { it.import.wifiRequirePin }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
     /** 仅查询系统可用空间，避免在导入进度高频刷新或打开 Wi-Fi 面板时全量遍历私有目录。 */
     val freeBytes: StateFlow<Long> = storageRepository.observeFreeBytes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
@@ -117,8 +112,8 @@ class ImportViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
 
-    fun startWebUpload(directory: String = "", requirePin: Boolean = false) {
-        webUploadController.start(directory, requirePin)
+    fun startWebUpload(directory: String = "") {
+        webUploadController.start(directory)
     }
 
     fun stopWebUpload() {
@@ -176,10 +171,6 @@ class ImportViewModel @Inject constructor(
 
     fun setDuplicateDetection(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setDuplicateDetection(enabled) }
-    }
-
-    fun setWifiRequirePin(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setWifiRequirePin(enabled) }
     }
 
     fun emptyTrash() {

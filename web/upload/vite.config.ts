@@ -38,6 +38,7 @@ function publishAssets(): Plugin {
 export default defineConfig({
   base: "/",
   plugins: [react(), publishAssets()],
+  resolve: { alias: { "@": path.join(here, "src") } },
   build: {
     outDir,
     emptyOutDir: true,
@@ -56,7 +57,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    setupFiles: "./src/test-setup.ts",
-    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    setupFiles: "./test/setup.ts",
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.test.ts"],
   },
 });

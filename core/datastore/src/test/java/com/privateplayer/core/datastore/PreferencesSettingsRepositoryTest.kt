@@ -62,7 +62,6 @@ class PreferencesSettingsRepositoryTest {
             assertFalse(initial.gesture.playbackGuideSeen)
             assertEquals(PlayMode.SEQUENTIAL, initial.playback.playMode)
             assertEquals(HardwareDecoderMode.AUTO, initial.playback.hardwareDecoderMode)
-            assertFalse(initial.import.wifiRequirePin)
 
             repository.setThemeMode(ThemeMode.DARK)
             repository.setHomeSortOption(HomeSortOption.DURATION_DESC)
@@ -75,7 +74,6 @@ class PreferencesSettingsRepositoryTest {
             repository.setLeavePlayerAction(LeavePlayerAction.PIP)
             repository.setPlayMode(PlayMode.REPEAT_ONE)
             repository.setHardwareDecoderMode(HardwareDecoderMode.SOFTWARE)
-            repository.setWifiRequirePin(true)
             repository.setBlockScreenshots(true)
             repository.setHideRecentsPreview(true)
             repository.setAppLockEnabled(true)
@@ -90,7 +88,6 @@ class PreferencesSettingsRepositoryTest {
             assertEquals(LeavePlayerAction.PIP, updated.playback.leaveAction)
             assertEquals(PlayMode.REPEAT_ONE, updated.playback.playMode)
             assertEquals(HardwareDecoderMode.SOFTWARE, updated.playback.hardwareDecoderMode)
-            assertTrue(updated.import.wifiRequirePin)
             assertTrue(updated.privacy.blockScreenshots)
             assertTrue(updated.privacy.hideRecentsPreview)
             assertTrue(updated.privacy.appLockEnabled)

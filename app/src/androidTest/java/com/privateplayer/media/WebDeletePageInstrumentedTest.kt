@@ -50,7 +50,7 @@ class WebDeletePageInstrumentedTest {
                 page.js("$button.click()")
                 assertEquals("true", page.js("document.getElementById('action-dialog').open"))
                 assertEquals("true", page.js("document.getElementById('dialog-description').textContent.includes('a+b &c') && document.getElementById('dialog-description').textContent.includes('全部内容将永久删除')"))
-                assertEquals("true", page.js("document.querySelector('.notice').textContent.includes('无需登录') && document.querySelector('.notice').textContent.includes('删除文件')"))
+                assertEquals("true", page.js("document.querySelector('.notice') === null"))
                 assertTrue(deletes.isEmpty())
                 page.js("document.getElementById('dialog-submit').click()")
                 page.awaitCondition("!document.getElementById('dialog-error').hidden")

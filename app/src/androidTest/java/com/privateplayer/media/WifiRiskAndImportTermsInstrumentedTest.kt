@@ -6,14 +6,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -48,10 +46,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Wi-Fi 风险提示（F-09）与导入设置术语统一（F-10）的 UI 验收。
+ * Wi-Fi 导入面板与导入设置术语。
  *
- * - 风险独立成块、位于启动按钮附近，关闭/重开面板仍显示；
- * - Wi-Fi 面板与设置·导入的两个开关使用同一份文案资源，名称完全一致。
+ * 面板只保留启动和地址，不再放口令、二维码或风险说明。
+ * 缩略图和重复检测开关只在设置里。
  */
 @RunWith(AndroidJUnit4::class)
 class WifiRiskAndImportTermsInstrumentedTest {
@@ -62,7 +60,7 @@ class WifiRiskAndImportTermsInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
 
     @Test
-    fun wifiRiskNoticeIsIndependentBlockNearStartAndSurvivesReopen() {
+    fun wifiSheetStartsWithoutPinQrOrRiskCopy() {
         val webState = MutableStateFlow(WebUploadState(status = WebUploadStatus.STOPPED))
         val viewModel = importViewModelForTest(context, webState = webState)
         val visible = mutableStateOf(true)
@@ -74,24 +72,22 @@ class WifiRiskAndImportTermsInstrumentedTest {
             }
         }
 
-        // 标题和说明同属一个读屏节点；启停控件与风险块不混为一个操作。
-        val risk = hasText("同一局域网内，能连接的设备可读写、删除文件") and
-            hasText("HTTP 明文传输，没有登录或访问令牌。仅在可信网络使用。")
-        compose.onNode(risk).assertIsDisplayed()
         compose.onNode(hasText("启动服务") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithText("访问口令（单次生效）").assertDoesNotExist()
+        compose.onNodeWithText("同一局域网内，能连接的设备可读写、删除文件").assertDoesNotExist()
+        compose.onAllNodesWithText("导入时生成缩略图").assertCountEquals(0)
 
         pressBack()
         compose.waitUntil(10_000) { !visible.value }
         compose.runOnIdle { visible.value = true }
-        compose.onNode(risk).assertIsDisplayed()
+        compose.onNode(hasText("启动服务") and hasClickAction()).assertIsDisplayed()
         compose.runOnIdle { webState.value = WebUploadState(status = WebUploadStatus.STARTING) }
         compose.onNodeWithText("正在启动服务").assertIsDisplayed()
         compose.onNode(hasText("停止服务") and hasClickAction()).assertIsDisplayed()
-        compose.onNode(risk).assertIsDisplayed()
     }
 
     @Test
-    fun wifiPanelAndSettingsImportUseIdenticalSwitchNames() {
+    fun wifiPanelDoesNotHostImportPreferenceSwitches() {
         val webState = MutableStateFlow(WebUploadState(status = WebUploadStatus.STOPPED))
         val importVm = importViewModelForTest(context, webState = webState)
         compose.setContent {
@@ -99,11 +95,9 @@ class WifiRiskAndImportTermsInstrumentedTest {
                 WifiImportSheet(directory = "", onDismiss = {}, viewModel = importVm)
             }
         }
-        // Wi-Fi 面板中的两个导入开关名称（与设置页共用同一资源）。
-        panelSwitch("导入时生成缩略图").assertIsDisplayed()
-        panelSwitch("检测疑似重复视频").assertIsDisplayed()
-        compose.onAllNodesWithText("生成视频缩略图").assertCountEquals(0)
-        compose.onAllNodesWithText("检测重复视频").assertCountEquals(0)
+        compose.onNode(hasText("启动服务") and hasClickAction()).assertIsDisplayed()
+        compose.onAllNodesWithText("导入时生成缩略图").assertCountEquals(0)
+        compose.onAllNodesWithText("检测疑似重复视频").assertCountEquals(0)
     }
 
     @Test
@@ -133,26 +127,17 @@ class WifiRiskAndImportTermsInstrumentedTest {
         try {
             val store = PreferenceDataStoreFactory.create(scope = scope) { File(directory, "import.preferences_pb") }
             val settings = PreferencesSettingsRepository(store)
-            val importVm = importViewModelForTest(context, settings = settings)
             val settingsVm = settingsViewModel(settings, scope)
-            val showPanel = mutableStateOf(true)
             compose.setContent {
                 PrivatePlayerTheme(darkTheme = false) {
-                    if (showPanel.value) {
-                        WifiImportSheet(directory = "", onDismiss = { showPanel.value = false }, viewModel = importVm)
-                    } else {
-                        SettingsSectionScreen(section = SettingsSection.IMPORT, onBack = {}, viewModel = settingsVm)
-                    }
+                    SettingsSectionScreen(section = SettingsSection.IMPORT, onBack = {}, viewModel = settingsVm)
                 }
             }
             val thumbnails = "导入时生成缩略图"
             val duplicates = "检测疑似重复视频"
-            panelSwitch(thumbnails).assertIsOn().performClick()
-            panelSwitch(duplicates).assertIsOn().performClick()
-            compose.waitUntil(10_000) {
-                with(importVm.importPreferences.value) { !generateThumbnails && !duplicateDetection }
+            for (title in listOf(thumbnails, duplicates)) {
+                compose.onNode(hasText(title) and hasClickAction()).performScrollTo().assertIsOn().performClick()
             }
-            pressBack()
             compose.waitUntil(10_000) {
                 with(settingsVm.uiState.value.settings.import) { !generateThumbnails && !duplicateDetection }
             }
@@ -162,22 +147,11 @@ class WifiRiskAndImportTermsInstrumentedTest {
             compose.waitUntil(10_000) {
                 with(settingsVm.uiState.value.settings.import) { generateThumbnails && duplicateDetection }
             }
-            compose.runOnIdle { showPanel.value = true }
-            compose.waitUntil(10_000) {
-                with(importVm.importPreferences.value) { generateThumbnails && duplicateDetection }
-            }
-            panelSwitch(thumbnails).assertIsOn()
-            panelSwitch(duplicates).assertIsOn()
-            assertEquals(settings.observeSettings().first().import, importVm.importPreferences.value)
+            assertEquals(settings.observeSettings().first().import, settingsVm.uiState.value.settings.import)
         } finally {
             job.cancelAndJoin()
             directory.deleteRecursively()
         }
-    }
-
-    private fun panelSwitch(title: String) = (hasText(title) and hasClickAction()).let { matcher ->
-        compose.onNode(hasScrollAction()).performScrollToNode(matcher)
-        compose.onNode(matcher)
     }
 
     private fun settingsViewModel(settings: PreferencesSettingsRepository, scope: CoroutineScope) =

@@ -1,8 +1,6 @@
-import "@mantine/core/styles.css";
-import "./page/styles.css";
 import { createRoot } from "react-dom/client";
-import { App } from "./page/App";
-import { UploadStore } from "./page/store";
+import { createSession } from "./app";
+import { TransferPage } from "./pages/transfer";
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App store={new UploadStore()} />);
+if (root) createRoot(root).render(<TransferPage store={createSession()} />);

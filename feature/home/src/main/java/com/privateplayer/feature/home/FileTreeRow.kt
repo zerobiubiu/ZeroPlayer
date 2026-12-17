@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -45,8 +45,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -160,7 +162,6 @@ internal fun FileTreeRow(
                     fallbackKey = entry.mediaId ?: entry.path.hashCode().toLong(),
                     cornerRadius = Radius.preview,
                     durationText = if (entry.durationMs > 0L) formatDuration(entry.durationMs) else null,
-                    progress = progressPercent?.takeIf { it in 1..99 }?.let { it / 100f },
                     thumbnailStamp = thumbnailStamp,
                     compact = true,
                     modifier = Modifier.width(112.dp).height(63.dp),
@@ -206,45 +207,20 @@ internal fun FileTreeRow(
             }
         } else {
             {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    if (isThumbnailVideo) {
-                        Text(
+                VideoMeta(
+                    text = if (isThumbnailVideo) {
+                        formatBytes(entry.sizeBytes)
+                    } else if (entry.isVideo && entry.durationMs > 0L) {
+                        stringResource(
+                            R.string.home_video_row_duration_size,
+                            formatDuration(entry.durationMs),
                             formatBytes(entry.sizeBytes),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        val subtitle = if (entry.isVideo && entry.durationMs > 0L) {
-                            stringResource(
-                                R.string.home_video_row_duration_size,
-                                formatDuration(entry.durationMs),
-                                formatBytes(entry.sizeBytes),
-                            )
-                        } else {
-                            stringResource(R.string.home_file_row_format, formatBytes(entry.sizeBytes))
-                        }
-                        Text(
-                            text = subtitle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (progressPercent != null && progressPercent in 1..99) {
-                            LinearProgressIndicator(
-                                progress = { progressPercent / 100f },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(Radius.pill)),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            )
-                        }
-                    }
-                }
+                        stringResource(R.string.home_file_row_format, formatBytes(entry.sizeBytes))
+                    },
+                    watchedPercent = progressPercent?.takeIf { it in 1..99 },
+                )
             }
         },
         trailingContent = if (!selectionMode) {
@@ -380,6 +356,55 @@ private fun FolderCoverStack(
                 }
             }
         }
+    }
+}
+
+/** 时长和大小在一行，百分比靠右；进度是紧贴这行的细线，铺满文字宽度。 */
+@Composable
+private fun VideoMeta(text: String, watchedPercent: Int?) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Text(
+                text = text,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (watchedPercent != null) {
+                Text(
+                    text = "$watchedPercent%",
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        if (watchedPercent != null) {
+            WatchedTrack(watchedPercent / 100f, stringResource(R.string.home_watched_progress, watchedPercent))
+        }
+    }
+}
+
+@Composable
+private fun WatchedTrack(fraction: Float, label: String) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            .semantics { contentDescription = label },
+    ) {
+        val width = (maxWidth * fraction).coerceAtLeast(6.dp).coerceAtMost(maxWidth)
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(width)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurface),
+        )
     }
 }
 

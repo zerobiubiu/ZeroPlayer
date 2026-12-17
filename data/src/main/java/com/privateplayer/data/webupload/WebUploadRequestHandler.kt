@@ -34,10 +34,8 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.FileAlreadyExistsException
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -53,7 +51,6 @@ internal class WebUploadRequestHandler(
     private val tree: FileTreeRepository,
     private val imports: ImportRepository,
     private val scheduler: ImportWorkScheduler,
-    private val accessPin: String? = null,
     private val trash: TrashRepository? = null,
     private val settings: SettingsRepository? = null,
     private val playbackStopper: PlaybackStopper? = null,
@@ -62,10 +59,6 @@ internal class WebUploadRequestHandler(
     private val journal = WebUploadJournal(storage, tasks, scheduler)
     /** 实例级上传互斥，避免跨服务重启遗留状态或误报 409。 */
     private val uploading = AtomicBoolean(false)
-    private val authLimiter = AuthAttemptLimiter()
-
-    /** 仅内存存活的一次性登录会话；服务停止后随处理器一起丢弃。 */
-    private val sessions = ConcurrentHashMap.newKeySet<String>()
 
     fun recover() = journal.recover()
 
@@ -80,15 +73,6 @@ internal class WebUploadRequestHandler(
             }
             val path = parsed.path ?: throw BadHttpRequest("请求地址无效")
             val query = LocalHttpProtocol.queryParameters(parsed.rawQuery)
-            if (accessPin != null && !isAuthenticated(request.headers["cookie"])) {
-                when {
-                    request.method == "POST" && path == "/auth" -> handleAuth(socket, input, request)
-                    (request.method == "GET" || request.method == "HEAD") && path == "/" ->
-                        respondAuthPage(socket, 401, wrongPin = false, head = request.method == "HEAD")
-                    else -> respond(socket, 401, jsonError("需要访问口令"))
-                }
-                return
-            }
             when {
                 request.method == "GET" && path == "/" -> asset(socket, "index.html", "text/html; charset=utf-8")
                 request.method == "GET" && path == "/app.js" -> asset(socket, "app.js", "text/javascript; charset=utf-8")
@@ -101,7 +85,6 @@ internal class WebUploadRequestHandler(
                             webConfigFields(
                                 initialPath = initialPath,
                                 freeBytes = runCatching { storage.freeBytes() }.getOrDefault(-1L),
-                                pinRequired = accessPin != null,
                             ),
                         ).toString(),
                     )
@@ -469,234 +452,6 @@ internal class WebUploadRequestHandler(
         respond(socket, 200, content, type)
     }
 
-    private fun isAuthenticated(cookieHeader: String?): Boolean {
-        if (cookieHeader.isNullOrBlank()) return false
-        return cookieHeader.split(';').any { part ->
-            val trimmed = part.trim()
-            trimmed.startsWith("zp_session=") &&
-                sessions.contains(trimmed.removePrefix("zp_session="))
-        }
-    }
-
-    private fun handleAuth(socket: Socket, input: BufferedInputStream, request: LocalHttpRequest) {
-        val remoteIp = socket.inetAddress?.hostAddress ?: "unknown"
-        if (authLimiter.isLocked(remoteIp)) {
-            respondAuthPage(socket, 429, wrongPin = false, head = false, locked = true)
-            return
-        }
-        val length = requestContentLength(request.headers["content-length"])
-        if (length == null || length > MAX_AUTH_BODY_BYTES) {
-            respondAuthPage(socket, 401, wrongPin = true, head = false)
-            return
-        }
-        val bodyBytes = ByteArray(length.toInt())
-        var offset = 0
-        while (offset < bodyBytes.size) {
-            val read = input.read(bodyBytes, offset, bodyBytes.size - offset)
-            if (read < 0) throw EOFException("登录请求未完整接收")
-            if (read == 0) continue
-            offset += read
-        }
-        val pin = normalizeAuthPin(runCatching {
-            LocalHttpProtocol.queryParameters(String(bodyBytes, StandardCharsets.UTF_8))["pin"]
-        }.getOrNull())
-        val expected = accessPin
-        val matched = pin != null && expected != null &&
-            MessageDigest.isEqual(pin.toByteArray(StandardCharsets.UTF_8), expected.toByteArray(StandardCharsets.UTF_8))
-        if (!matched) {
-            if (authLimiter.recordFailure(remoteIp)) {
-                respondAuthPage(socket, 429, wrongPin = false, head = false, locked = true)
-            } else {
-                respondAuthPage(socket, 401, wrongPin = true, head = false)
-            }
-            return
-        }
-        authLimiter.recordSuccess(remoteIp)
-        val token = UUID.randomUUID().toString()
-        sessions += token
-        val headers = "Set-Cookie: zp_session=$token; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400\r\n" +
-            "Location: /\r\n"
-        respond(socket, 303, ByteArray(0), "text/plain; charset=utf-8", extra = headers)
-    }
-
-    private fun respondAuthPage(socket: Socket, code: Int, wrongPin: Boolean, head: Boolean, locked: Boolean = false) {
-        val errorText = when {
-            locked -> "口令尝试次数过多，请 60 秒后重试。"
-            wrongPin -> "口令不正确，请查看手机上的 6 位访问口令。"
-            else -> null
-        }
-        val error = errorText?.let { """<p class="error" role="alert">$it</p>""" } ?: ""
-        val html = """
-            <!doctype html>
-            <html lang="zh-CN">
-            <head>
-              <meta charset="utf-8">
-              <meta name="viewport" content="width=device-width, initial-scale=1">
-              <meta name="color-scheme" content="light dark">
-              <title>访问口令 - ZeroPlayer</title>
-              <style>
-                :root {
-                  color-scheme: light dark;
-                  --bg: #0f0e14;
-                  --surface: #181720;
-                  --surface-subtle: #201f2b;
-                  --text: #f1eef7;
-                  --text-secondary: #a9a4bd;
-                  --text-tertiary: #9a95b0;
-                  --border: #2c2a3a;
-                  --border-strong: #434058;
-                  --primary: #a99bff;
-                  --primary-hover: #c3b8ff;
-                  --on-primary: #1a104b;
-                  --error: #fda4af;
-                  --error-soft: #35181e;
-                  --error-border: #632833;
-                  --prism-base: #f5f3ff;
-                  --prism-violet: #9e8fff;
-                  --prism-amber: #f9cd5e;
-                  --shadow-card: 0 1px 0 rgb(255 255 255 / 3%) inset, 0 12px 28px -16px rgb(0 0 0 / 50%);
-                }
-                @media (prefers-color-scheme: light) {
-                  :root {
-                    --bg: #f6f4fb;
-                    --surface: #ffffff;
-                    --surface-subtle: #f7f5fc;
-                    --text: #1a1824;
-                    --text-secondary: #58546b;
-                    --text-tertiary: #625d76;
-                    --border: #e4e0ef;
-                    --border-strong: #c9c3dc;
-                    --primary: #5b4bce;
-                    --primary-hover: #4737b4;
-                    --on-primary: #ffffff;
-                    --error: #b42318;
-                    --error-soft: #fef0ee;
-                    --error-border: #f8cbc6;
-                    --prism-base: #231a48;
-                    --prism-violet: #5b4bce;
-                    --prism-amber: #eba524;
-                    --shadow-card: 0 1px 2px rgb(26 24 36 / 4%), 0 10px 26px -14px rgb(43 32 96 / 10%);
-                  }
-                }
-                * { box-sizing: border-box; }
-                body {
-                  margin: 0;
-                  min-height: 100vh;
-                  display: grid;
-                  place-items: center;
-                  padding: 24px;
-                  background: var(--bg);
-                  color: var(--text);
-                  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-                  -webkit-font-smoothing: antialiased;
-                }
-                main {
-                  width: min(100%, 380px);
-                  padding: 28px;
-                  border: 1px solid var(--border);
-                  border-radius: 16px;
-                  background: var(--surface);
-                  box-shadow: var(--shadow-card);
-                }
-                .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
-                .brand-mark { width: 34px; height: 34px; flex-shrink: 0; }
-                .brand-mark .prism-base { fill: var(--prism-base); }
-                .brand-mark .prism-violet { fill: var(--prism-violet); }
-                .brand-mark .prism-amber { fill: var(--prism-amber); }
-                .brand-name { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.25; color: var(--text); }
-                .brand-subtitle { margin: 2px 0 0; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
-                h1 { margin: 0 0 8px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
-                .lead { margin: 0 0 20px; color: var(--text-secondary); font-size: 14px; line-height: 1.6; }
-                .error {
-                  margin: 0 0 16px;
-                  padding: 10px 12px;
-                  border: 1px solid var(--error-border);
-                  border-radius: 10px;
-                  background: var(--error-soft);
-                  color: var(--error);
-                  font-size: 13px;
-                  line-height: 1.5;
-                }
-                label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
-                input {
-                  width: 100%;
-                  min-height: 52px;
-                  padding: 8px 12px;
-                  border: 1px solid var(--border-strong);
-                  border-radius: 10px;
-                  background: var(--surface-subtle);
-                  color: var(--text);
-                  font: inherit;
-                  font-size: 24px;
-                  letter-spacing: 0.35em;
-                  text-align: center;
-                }
-                input:focus {
-                  outline: 2px solid var(--primary);
-                  outline-offset: 2px;
-                  border-color: var(--primary);
-                  background: var(--surface);
-                }
-                button {
-                  width: 100%;
-                  min-height: 48px;
-                  margin-top: 16px;
-                  padding: 10px 16px;
-                  border: 0;
-                  border-radius: 10px;
-                  background: var(--primary);
-                  color: var(--on-primary);
-                  font: inherit;
-                  font-size: 15px;
-                  font-weight: 600;
-                  cursor: pointer;
-                }
-                @media (hover: hover) {
-                  button:hover { background: var(--primary-hover); }
-                }
-                @media (forced-colors: active) {
-                  input:focus,
-                  button:focus-visible {
-                    outline: 2px solid Highlight;
-                    outline-offset: 2px;
-                  }
-                }
-              </style>
-            </head>
-            <body>
-              <main>
-                <div class="brand">
-                  <svg class="brand-mark" viewBox="28 24 56 60" fill="none" aria-hidden="true">
-                    <path class="prism-base" d="M 40.5 78.076 A 3.2 3.2 0 0 1 35.7 75.304 L 35.7 48.284 A 1.8 1.8 0 0 1 38.4 46.725 L 48 52.268 A 1.8 1.8 0 0 1 48.9 53.827 L 48.9 72.187 A 1.8 1.8 0 0 1 48 73.745 Z"/>
-                    <path class="prism-violet" d="M 35.7 32.696 A 3.2 3.2 0 0 1 40.5 29.924 L 63.9 43.434 A 1.8 1.8 0 0 1 63.9 46.552 L 54.3 52.095 A 1.8 1.8 0 0 1 52.5 52.095 L 36.6 42.915 A 1.8 1.8 0 0 1 35.7 41.356 Z"/>
-                    <path class="prism-amber" d="M 77.4 51.229 A 3.2 3.2 0 0 1 77.4 56.771 L 54 70.281 A 1.8 1.8 0 0 1 51.3 68.722 L 51.3 57.637 A 1.8 1.8 0 0 1 52.2 56.078 L 68.1 46.899 A 1.8 1.8 0 0 1 69.9 46.899 Z"/>
-                  </svg>
-                  <div>
-                    <p class="brand-name">ZeroPlayer</p>
-                    <p class="brand-subtitle">Wi-Fi 文件传输</p>
-                  </div>
-                </div>
-                <h1>访问口令</h1>
-                <p class="lead">请输入手机 Wi-Fi 导入面板上显示的 6 位访问口令，支持直接粘贴 6 位数字，空格会自动清理。</p>
-                $error
-                <form method="post" action="/auth">
-                  <label for="pin">访问口令</label>
-                  <input id="pin" name="pin" type="text" inputmode="numeric" pattern="[0-9\s]{6,10}" maxlength="10"
-                         autocomplete="one-time-code" autofocus required>
-                  <button type="submit">继续</button>
-                </form>
-              </main>
-            </body>
-            </html>
-        """.trimIndent()
-        val bytes = html.toByteArray(StandardCharsets.UTF_8)
-        respond(
-            socket, code, if (head) ByteArray(0) else bytes, "text/html; charset=utf-8",
-            extra = if (code == 429) "Retry-After: 60\r\n" else "",
-            csp = AUTH_PAGE_CSP, declaredLength = bytes.size.toLong(),
-        )
-    }
-
     private fun jsonError(message: String): String = JSONObject().put("error", message).toString()
 
     private fun respond(socket: Socket, code: Int, body: String) =
@@ -721,67 +476,14 @@ internal class WebUploadRequestHandler(
 
     companion object {
         private const val PROGRESS_INTERVAL_NANOS = 200_000_000L
-        private const val MAX_AUTH_BODY_BYTES = 512L
     }
 }
 
-internal fun normalizeAuthPin(raw: String?): String? = raw?.replace(" ", "")?.trim()
-
-internal fun webConfigFields(initialPath: String, freeBytes: Long, pinRequired: Boolean): Map<String, Any> =
+internal fun webConfigFields(initialPath: String, freeBytes: Long): Map<String, Any> =
     linkedMapOf(
         "initialPath" to initialPath,
         "freeBytes" to freeBytes,
-        "pinRequired" to pinRequired,
     )
-
-internal class AuthAttemptState {
-    var failures: Int = 0
-    var lockedUntilNanos: Long = 0L
-}
-
-/** 按客户端地址累计口令失败；连续失败达到阈值后锁定冷却，避免无限尝试。 */
-internal class AuthAttemptLimiter(
-    private val maxFailures: Int = 5,
-    private val lockNanos: Long = 60L * 1_000_000_000L,
-    private val clock: () -> Long = System::nanoTime,
-) {
-    private val attempts = ConcurrentHashMap<String, AuthAttemptState>()
-
-    fun isLocked(key: String): Boolean {
-        val state = attempts[key] ?: return false
-        synchronized(state) {
-            val lockedUntil = state.lockedUntilNanos
-            if (lockedUntil == 0L) return false
-            if (clock() < lockedUntil) return true
-            state.lockedUntilNanos = 0L
-            state.failures = 0
-            return false
-        }
-    }
-
-    /** 记录一次口令错误；返回记录后是否进入锁定。 */
-    fun recordFailure(key: String): Boolean {
-        val state = attempts.computeIfAbsent(key) { AuthAttemptState() }
-        synchronized(state) {
-            val now = clock()
-            if (state.lockedUntilNanos != 0L) {
-                if (now < state.lockedUntilNanos) return true
-                state.lockedUntilNanos = 0L
-                state.failures = 0
-            }
-            state.failures++
-            if (state.failures >= maxFailures) {
-                state.lockedUntilNanos = now + lockNanos
-                return true
-            }
-            return false
-        }
-    }
-
-    fun recordSuccess(key: String) {
-        attempts.remove(key)
-    }
-}
 
 internal suspend fun deleteWebEntry(
     targetPath: String,

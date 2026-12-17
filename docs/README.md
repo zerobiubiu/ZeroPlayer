@@ -4,7 +4,7 @@
 
 ## 一、文档索引
 
-版本变更：[CHANGELOG.md](CHANGELOG.md)。当前版本：**1.9.0**（`versionCode = 10900`）。
+版本变更：[CHANGELOG.md](CHANGELOG.md)。当前版本：**1.9.8**（`versionCode = 10908`）。
 
 ### architecture/（现状文档，随系统演进更新）
 
@@ -89,6 +89,14 @@
 | [0055](changes/0055-wifi-web-bun-boundaries.md) | Wi-Fi 传输页改用 Bun workspace，按目录、传输、平台和页面拆开 |
 | [0056](changes/0056-wifi-web-single-src.md) | Wi-Fi 传输页收成一个 Bun 项目，规则仍在 `src` 下分目录 |
 | [0057](changes/0057-cinema-ux-and-folder-covers.md) | 1.9.0 影院沉浸体验与首页文件夹叠卡封面：字幕抽屉统一与更多 4 格磁贴、双击微光波纹/细光柱胶囊/放大平移、单 Canvas 丝线进度条/章节磁吸/关键帧预览、文件夹胶片叠卡封面、一键夜间护眼 |
+| [0058](changes/0058-wifi-web-seven-layer.md) | 1.9.1 Wi-Fi 传输页按七层严格端口注入重组，并重做浏览器页面 |
+| [0059](changes/0059-wifi-web-surface.md) | 1.9.2 收紧 Wi-Fi 传输页的版面：同一底色、通栏分隔线和统一控件 |
+| [0060](changes/0060-wifi-web-queue-logic.md) | 1.9.3 传输页在接收后直接进入保存状态，队列摘要分开计数，排序改用页内菜单 |
+| [0061](changes/0061-wifi-import-simplify.md) | 1.9.4 Wi-Fi 导入去掉访问口令、二维码和重复提示，面板只保留启动与地址 |
+| [0062](changes/0062-wifi-address-copy-row.md) | 1.9.5 Wi-Fi 地址与「复制地址」回到同一行 |
+| [0063](changes/0063-home-preview-progress.md) | 1.9.6 曾把首页已读进度画进封面；由 [0064](changes/0064-home-watched-progress.md) 改回行内 |
+| [0064](changes/0064-home-watched-progress.md) | 1.9.7 首页已读进度改为文件行内的短进度和百分比；短条样式由 [0065](changes/0065-home-watched-track.md) 替换 |
+| [0065](changes/0065-home-watched-track.md) | 1.9.8 首页已读进度改为时长行下的通栏细线，百分比靠右 |
 
 ### troubleshooting/（长期可复现的问题）
 

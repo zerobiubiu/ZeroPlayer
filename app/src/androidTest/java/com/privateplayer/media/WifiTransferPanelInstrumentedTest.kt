@@ -105,8 +105,8 @@ class WifiTransferPanelInstrumentedTest {
             reveal(hasText(label)).assertIsDisplayed()
             reveal(hasText(endpoint.url)).assertIsDisplayed()
         }
-        reveal(hasText("初始目录：/收件")).assertIsDisplayed()
-        reveal(hasText("可用空间 1.0 KiB · 端口 8765")).assertIsDisplayed()
+        reveal(hasText("保存到 /收件")).assertIsDisplayed()
+        reveal(hasText("可用 1.0 KiB")).assertIsDisplayed()
         reveal(firstCopy).performClick()
         compose.onNode(firstCopy).assert(copied)
         assertClipboard(wifi.url)
@@ -116,10 +116,10 @@ class WifiTransferPanelInstrumentedTest {
         reveal(firstCopy).assert(ready)
 
         reveal(hasText("停止服务") and hasClickAction()).performClick()
-        compose.onNodeWithText("服务已停止").assertIsDisplayed()
+        compose.onNodeWithText("启动服务").assertIsDisplayed()
         compose.onNodeWithText(ethernet.url).assertDoesNotExist()
         compose.onNodeWithText("已复制").assertDoesNotExist()
-        compose.onNodeWithText("初始目录：/新目录").assertIsDisplayed()
+        compose.onNodeWithText("保存到 /新目录").assertIsDisplayed()
         compose.onNodeWithText("启动服务").performClick()
         compose.onNodeWithText("正在启动服务").assertIsDisplayed().assert(
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
@@ -166,7 +166,7 @@ class WifiTransferPanelInstrumentedTest {
             state.value = state.value.copy(status = WebUploadStatus.STOPPED, endpoints = emptyList())
             visible.value = true
         }
-        reveal(hasText("服务已停止")).assertIsDisplayed()
+        reveal(hasText("启动服务")).assertIsDisplayed()
         compose.onNodeWithText(wifi.url).assertDoesNotExist()
         reveal(hasText("本次上传")).assertIsDisplayed()
         reveal(hasText("完成.mp4")).assertIsDisplayed()

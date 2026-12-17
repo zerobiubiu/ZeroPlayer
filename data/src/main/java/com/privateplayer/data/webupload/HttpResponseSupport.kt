@@ -119,9 +119,6 @@ internal const val DEFAULT_WEB_CSP =
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; " +
         "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 
-internal const val AUTH_PAGE_CSP =
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 /** 大文件的响应长度保持 Long，不经过 Int 转换。 */
 internal fun responseHeaders(
     code: Int,

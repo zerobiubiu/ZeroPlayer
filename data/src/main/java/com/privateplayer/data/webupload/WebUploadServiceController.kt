@@ -30,7 +30,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
-import java.security.SecureRandom
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -92,7 +91,7 @@ class WebUploadServiceController @Inject constructor(
         }
     }
 
-    override fun start(directory: String, requirePin: Boolean) {
+    override fun start(directory: String) {
         synchronized(lock) {
             if (stateMutable.value.status == WebUploadStatus.STARTING ||
                 stateMutable.value.status == WebUploadStatus.RUNNING) return
@@ -100,17 +99,14 @@ class WebUploadServiceController @Inject constructor(
             val current = generation
             recordSession = current
             observedTasks.clear()
-            val pin = if (requirePin) "%06d".format(pinRandom.nextInt(1_000_000)) else null
             stateMutable.value = WebUploadState(
                 status = WebUploadStatus.STARTING,
                 initialPath = directory,
-                accessPin = pin,
             )
             try {
                 val intent = Intent(context, WebUploadService::class.java)
                     .putExtra(WebUploadService.EXTRA_GENERATION, current)
                     .putExtra(WebUploadService.EXTRA_DIRECTORY, directory)
-                    .putExtra(WebUploadService.EXTRA_REQUIRE_PIN, pin != null)
                 ContextCompat.startForegroundService(context, intent)
             } catch (_: Exception) {
                 failLocked("无法启动网页文件服务，请检查系统权限与后台限制")
@@ -147,7 +143,6 @@ class WebUploadServiceController @Inject constructor(
             if (!isActiveLocked(expected) || server != null) return
             val handler = WebUploadRequestHandler(
                 context, directory, storage, tasks, tree, imports, scheduler,
-                accessPin = stateMutable.value.accessPin,
                 trash = trash,
                 settings = settings,
                 playbackStopper = playbackStopper,
@@ -254,11 +249,6 @@ class WebUploadServiceController @Inject constructor(
             endpoints = emptyList(),
             message = message,
             transfers = transfers,
-            accessPin = null,
         )
-    }
-
-    private companion object {
-        val pinRandom = SecureRandom()
     }
 }

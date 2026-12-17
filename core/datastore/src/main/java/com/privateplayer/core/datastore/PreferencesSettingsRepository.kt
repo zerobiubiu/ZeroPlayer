@@ -104,7 +104,6 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
                 import = ImportPreferences(
                     generateThumbnails = prefs[Keys.IMPORT_THUMBNAILS] ?: true,
                     duplicateDetection = prefs[Keys.IMPORT_DUPLICATE_DETECTION] ?: true,
-                    wifiRequirePin = prefs[Keys.IMPORT_WIFI_REQUIRE_PIN] ?: false,
                 ),
                 privacy = prefs.privacyPreferences(),
                 storage = StoragePreferences(
@@ -322,10 +321,6 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
         store.edit { it[Keys.PLAY_MODE] = mode.name }
     }
 
-    override suspend fun setWifiRequirePin(enabled: Boolean) {
-        store.edit { it[Keys.IMPORT_WIFI_REQUIRE_PIN] = enabled }
-    }
-
     override suspend fun setHardwareDecoderMode(mode: HardwareDecoderMode) {
         store.edit { it[Keys.HARDWARE_DECODER_MODE] = mode.name }
     }
@@ -381,7 +376,6 @@ class PreferencesSettingsRepository @VisibleForTesting constructor(
 
         val IMPORT_THUMBNAILS = booleanPreferencesKey("import_generate_thumbnails")
         val IMPORT_DUPLICATE_DETECTION = booleanPreferencesKey("import_duplicate_detection")
-        val IMPORT_WIFI_REQUIRE_PIN = booleanPreferencesKey("import_wifi_require_pin")
 
         val PRIVACY_SECURE_SCREEN = booleanPreferencesKey("privacy_secure_screen")
         val PRIVACY_BLOCK_SCREENSHOTS = booleanPreferencesKey("privacy_block_screenshots")

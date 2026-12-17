@@ -95,33 +95,6 @@ class ImportViewModelTest {
         assertFalse(viewModel.hasActiveWork.value)
     }
 
-    @Test
-    fun `访问口令偏好持久化并暴露给面板`() = runTest(dispatcher) {
-        val settings = ImporterFakeSettingsRepository()
-        val viewModel = ImportViewModel(
-            context = ContextWrapper(null),
-            importRepository = ImporterFakeRepository(),
-            storageRepository = ImporterFakeStorageRepository(freeBytes = 1024L),
-            settingsRepository = settings,
-            webUploadController = ImporterFakeWebController(),
-            trashRepository = ImporterFakeTrashRepository(),
-            ioDispatcher = dispatcher,
-        )
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.wifiRequirePin.collect {} }
-        runCurrent()
-        assertFalse(viewModel.wifiRequirePin.value)
-
-        viewModel.setWifiRequirePin(true)
-        runCurrent()
-        assertTrue(viewModel.wifiRequirePin.value)
-        assertTrue(settings.requirePin)
-
-        viewModel.setWifiRequirePin(false)
-        runCurrent()
-        assertFalse(viewModel.wifiRequirePin.value)
-        assertFalse(settings.requirePin)
-    }
-
     private fun task(id: String, state: ImportTaskState) = ImportTask(
         id = id,
         displayName = "$id.mp4",
@@ -167,7 +140,7 @@ private class ImporterFakeStorageRepository(private val freeBytes: Long) : Stora
 
 private class ImporterFakeWebController : WebUploadController {
     override val state: StateFlow<WebUploadState> = MutableStateFlow(WebUploadState())
-    override fun start(directory: String, requirePin: Boolean) = Unit
+    override fun start(directory: String) = Unit
     override fun stop() = Unit
 }
 
@@ -183,7 +156,6 @@ private class ImporterFakeTrashRepository : com.privateplayer.domain.repository.
 
 private class ImporterFakeSettingsRepository : SettingsRepository {
     private val state = MutableStateFlow(AppSettings())
-    var requirePin = false
     override fun observeSettings(): Flow<AppSettings> = state
     override suspend fun setThemeMode(mode: ThemeMode) = Unit
     override suspend fun setHomeSortOption(option: HomeSortOption) = Unit
@@ -210,8 +182,4 @@ private class ImporterFakeSettingsRepository : SettingsRepository {
     override suspend fun setHapticsEnabled(enabled: Boolean) = Unit
     override suspend fun setGenerateThumbnails(enabled: Boolean) = Unit
     override suspend fun setDuplicateDetection(enabled: Boolean) = Unit
-    override suspend fun setWifiRequirePin(enabled: Boolean) {
-        requirePin = enabled
-        state.value = state.value.copy(import = state.value.import.copy(wifiRequirePin = enabled))
-    }
 }

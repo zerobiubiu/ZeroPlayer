@@ -180,8 +180,6 @@ interface SettingsRepository {
 
     suspend fun setPlayMode(mode: com.privateplayer.domain.model.PlayMode) {}
 
-    suspend fun setWifiRequirePin(enabled: Boolean) {}
-
     suspend fun setHardwareDecoderMode(mode: com.privateplayer.domain.model.HardwareDecoderMode) {}
 
     suspend fun setSubtitleOutlineWidth(width: Int) {}

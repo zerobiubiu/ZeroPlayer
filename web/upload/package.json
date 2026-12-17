@@ -7,13 +7,11 @@
   "packageManager": "bun@1.4.5",
   "scripts": {
     "dev": "vite",
-    "check:boundaries": "bun src/boundary/check.ts",
-    "test": "bun src/boundary/check.ts && vitest run",
-    "build": "bun src/boundary/check.ts && tsc --noEmit && vite build"
+    "check:arch": "bun scripts/check-arch.mjs",
+    "test": "bun scripts/check-arch.mjs && vitest run",
+    "build": "bun scripts/check-arch.mjs && tsc --noEmit && vite build"
   },
   "dependencies": {
-    "@mantine/core": "^7.17.8",
-    "@mantine/hooks": "^7.17.8",
     "react": "^19.2.3",
     "react-dom": "^19.2.3"
   },
@@ -23,9 +21,6 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.2",
     "jsdom": "^27.4.0",
-    "postcss": "^8.5.6",
-    "postcss-preset-mantine": "^1.18.0",
-    "postcss-simple-vars": "^7.0.1",
     "typescript": "^5.9.3",
     "vite": "^7.3.0",
     "vitest": "^4.0.16"

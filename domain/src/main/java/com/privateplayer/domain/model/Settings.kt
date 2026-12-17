@@ -227,7 +227,6 @@ data class StoragePreferences(
 data class ImportPreferences(
     val generateThumbnails: Boolean = true,
     val duplicateDetection: Boolean = true,
-    val wifiRequirePin: Boolean = false,
 )
 
 /** 全局设置聚合。 */
