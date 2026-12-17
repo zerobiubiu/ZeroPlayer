@@ -5,6 +5,7 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -38,10 +39,18 @@ internal fun PlayerTemporarySpeedHud(rate: Float, describedByFan: Boolean, modif
             arrival.animateTo(1f, tween(150, easing = LinearOutSlowInEasing))
         }
     }
+    val speed = speedLabel(rate)
+    val accent = speedAccentColor(rate)
+    val text = if (describedByFan) {
+        stringResource(R.string.player_speed_preview_hud, speed)
+    } else {
+        stringResource(R.string.player_gesture_temp_speed, speed)
+    }
     Row(modifier.semantics(mergeDescendants = true) {
         testTag = "temporarySpeedHud"
         if (describedByFan) hideFromAccessibility()
-    }.background(PlayerTokens.SpeedKeyContainer, CircleShape).padding(horizontal = Spacing.md, vertical = Spacing.sm),
+    }.background(PlayerTokens.SpeedKeyContainer, CircleShape).border(1.dp, accent.copy(alpha = 0.55f), CircleShape)
+        .padding(horizontal = Spacing.md, vertical = Spacing.sm),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.size(Spacing.lg)) {
             val travel = (arrival.value - 1f) * size.width * 0.16f
@@ -50,11 +59,11 @@ internal fun PlayerTemporarySpeedHud(rate: Float, describedByFan: Boolean, modif
             for (i in 0 until count) {
                 val start = size.width * ((if (count == 1) 0.34f else 0.18f) + i * 0.37f) + travel
                 val tip = Offset(start + size.width * 0.26f, center.y)
-                drawLine(PlayerTokens.Accent, Offset(start, size.height * 0.25f), tip, stroke, StrokeCap.Round)
-                drawLine(PlayerTokens.Accent, tip, Offset(start, size.height * 0.75f), stroke, StrokeCap.Round)
+                drawLine(accent, Offset(start, size.height * 0.25f), tip, stroke, StrokeCap.Round)
+                drawLine(accent, tip, Offset(start, size.height * 0.75f), stroke, StrokeCap.Round)
             }
         }
-        BasicText(stringResource(R.string.player_gesture_temp_speed, speedLabel(rate)), maxLines = 1, softWrap = false,
+        BasicText(text, maxLines = 1, softWrap = false,
             style = MaterialTheme.typography.titleSmall.copy(color = PlayerTokens.Text, fontFeatureSettings = "tnum"))
     }
 }

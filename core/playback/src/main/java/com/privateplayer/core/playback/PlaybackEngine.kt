@@ -138,9 +138,14 @@ data class PlaybackSource(
     val title: String,
     /** 私有存储中的绝对路径（由 Storage 层解析后传入）。 */
     val absolutePath: String,
-    val durationHintMs: Long,
+    /** 已知时长提示（毫秒），用于起播阶段预填进度，避免先显示 0 再跳真实进度。 */
+    val durationHintMs: Long = 0L,
     /** 已导入到私有存储的外挂字幕。 */
     val subtitleFiles: List<String> = emptyList(),
+    /** 期望在首帧解暂停前预选的字幕轨 ID；null 表示不指定。 */
+    val preferredSubtitleTrackId: String? = null,
+    /** 为 true 时在首帧解暂停前直接关闭字幕（sid = "no"）。 */
+    val disableInitialSubtitle: Boolean = false,
 )
 
 /**

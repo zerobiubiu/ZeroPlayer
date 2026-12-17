@@ -96,7 +96,7 @@ internal fun isDoubleTapMatch(
 /**
  * 将双指捏合的缩放倍率与平移增量叠加到当前画面变换。
  * 缩放按倍率取以 2 为底的对数写入 libmpv video-zoom；只有保持放大时才平移画面，
- * 回到原始比例及以下时自动归零平移量。
+ * 回到原始比例及以下时自动归零平移量。从非原始比例贴近或跨过 0 档时温和磁吸回 100%。
  */
 internal fun applyPinchToTransform(
     current: VideoTransform,
@@ -106,7 +106,19 @@ internal fun applyPinchToTransform(
 ): VideoTransform {
     if (!zoomFactor.isFinite() || zoomFactor <= 0f) return current
     val delta = (ln(zoomFactor.toDouble()) / ln(2.0)).toFloat()
-    val nextZoom = (current.zoom + delta).coerceIn(PINCH_MIN_ZOOM, PINCH_MAX_ZOOM)
+    val rawZoom = (current.zoom + delta).coerceIn(PINCH_MIN_ZOOM, PINCH_MAX_ZOOM)
+    val movingTowardZero = (current.zoom > 0f && delta < 0f) || (current.zoom < 0f && delta > 0f)
+    val crossesZero = (current.zoom > 0f && rawZoom <= 0f) || (current.zoom < 0f && rawZoom >= 0f)
+    val nextZoom = if (current.zoom != 0f && (movingTowardZero || crossesZero) &&
+        abs(rawZoom) <= PINCH_SNAP_THRESHOLD
+    ) {
+        0f
+    } else {
+        rawZoom
+    }
+    if (nextZoom == 0f) {
+        return current.copy(zoom = 0f, panX = 0f, panY = 0f)
+    }
     if (nextZoom <= PINCH_ZOOM_ACTIVE_THRESHOLD) {
         return current.copy(zoom = nextZoom, panX = 0f, panY = 0f)
     }
@@ -128,6 +140,7 @@ internal fun applyPinchToTransform(
 private const val PINCH_MIN_ZOOM = -0.5f
 private const val PINCH_MAX_ZOOM = 2.5f
 private const val PINCH_ZOOM_ACTIVE_THRESHOLD = 0.02f
+private const val PINCH_SNAP_THRESHOLD = 0.06f
 private const val PINCH_MAX_PAN = 0.5f
 
 /** 连续同向双击的累计秒数：2 秒窗口内同向累加，换向或超时重新计数。 */
@@ -159,16 +172,18 @@ internal class SeekTapAccumulator(private val windowMs: Long = 2_000L) {
  *
  * 只用一个 `awaitEachGesture` 处理全部手势，避免多个 `detect*` 探测器互相抢事件：
  * - 移动超过阈值进入拖拽，按主方向判定为进度 / 音量 / 亮度；
- * - 静止超过 450ms 触发长按（临时倍速），松手结束；
- * - 未拖拽时按时间窗口区分单击与双击。
+ * - 静止超过 280ms 触发长按（临时倍速），松手结束；
+ * - 未拖拽时按时间窗口区分单击与双击；控制栏已显示时单击立即派发，不再等待双击超时。
  */
 @Composable
 fun Modifier.playerGestures(
     enabled: Boolean = true,
     longPressEnabled: Boolean = true,
+    controlsVisible: Boolean = false,
     onGesture: (PlayerGesture) -> Unit,
 ): Modifier {
     val currentOnGesture by rememberUpdatedState(onGesture)
+    val currentControlsVisible by rememberUpdatedState(controlsVisible)
     val context = LocalContext.current
     val maxDistanceSquared = remember(context, LocalDensity.current) {
         val slop = ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat()
@@ -331,11 +346,16 @@ fun Modifier.playerGestures(
                 doubleTapChain = true
                 currentOnGesture(zone)
             } else {
+                val inDoubleTapChain = doubleTapChain
                 doubleTapChain = false
-                pendingTapJob = scope.launch {
-                    delay(timeoutMs)
-                    pendingTapJob = null
+                if (currentControlsVisible && !inDoubleTapChain) {
                     currentOnGesture(PlayerGesture.SingleTap)
+                } else {
+                    pendingTapJob = scope.launch {
+                        delay(timeoutMs)
+                        pendingTapJob = null
+                        currentOnGesture(PlayerGesture.SingleTap)
+                    }
                 }
             }
         }
@@ -378,6 +398,6 @@ internal class LongPressWatcher(
     }
 }
 
-private const val LONG_PRESS_TIMEOUT_MS = 450L
+private const val LONG_PRESS_TIMEOUT_MS = 280L
 private const val EDGE_GUARD_VERTICAL_DP = 28f
 private const val EDGE_GUARD_HORIZONTAL_DP = 20f

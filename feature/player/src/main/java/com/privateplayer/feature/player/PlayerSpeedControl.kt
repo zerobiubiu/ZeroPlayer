@@ -55,6 +55,10 @@ internal enum class SpeedPickerPhase { Closed, Pressed, Open, Sliding }
 
 internal enum class SpeedHaptic { LongPress, Tick }
 
+private enum class ShortPressResult { Tap, Moved, Cancelled }
+
+private class ShortPressMotion(val position: Offset, val time: Long, val released: Boolean)
+
 /** 选速板只拥有一次按住手势；会话发放的试播句柄把更改绑定到按下时的媒体。 */
 @Stable
 internal class PlayerSpeedControlState(
@@ -203,13 +207,24 @@ private fun Modifier.speedPointerInput(state: PlayerSpeedControlState): Modifier
         if (state.active) return@awaitEachGesture
         state.beginPress()
         try {
-            val tap = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { awaitShortRelease(down) }
+            var motion: ShortPressMotion? = null
+            val result = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                awaitShortRelease(down) { position, time, released ->
+                    motion = ShortPressMotion(position, time, released)
+                }
+            }
             if (state.phase != SpeedPickerPhase.Pressed) return@awaitEachGesture
-            when (tap) {
-                true -> state.open()
-                false -> return@awaitEachGesture
-                null -> {
+            when (result) {
+                ShortPressResult.Tap -> state.open()
+                ShortPressResult.Cancelled -> return@awaitEachGesture
+                ShortPressResult.Moved, null -> {
                     state.beginSlide(down.position, down.uptimeMillis, viewConfiguration.touchSlop)
+                    if (state.phase != SpeedPickerPhase.Sliding) return@awaitEachGesture
+                    val first = motion.takeIf { result == ShortPressResult.Moved }
+                    if (first != null) {
+                        state.track(first.position, first.time, released = first.released)
+                        if (first.released || state.phase != SpeedPickerPhase.Sliding) return@awaitEachGesture
+                    }
                     while (true) {
                         val event = awaitPointerEvent()
                         if (state.phase != SpeedPickerPhase.Sliding) break
@@ -228,16 +243,22 @@ private fun Modifier.speedPointerInput(state: PlayerSpeedControlState): Modifier
     }
 }
 
-private suspend fun AwaitPointerEventScope.awaitShortRelease(down: PointerInputChange): Boolean {
+private suspend fun AwaitPointerEventScope.awaitShortRelease(
+    down: PointerInputChange,
+    onMoved: (Offset, Long, Boolean) -> Unit,
+): ShortPressResult {
     val slop = viewConfiguration.touchSlop
     while (true) {
-        val change = awaitPointerEvent().changes.singleOrNull() ?: return false
+        val change = awaitPointerEvent().changes.singleOrNull() ?: return ShortPressResult.Cancelled
+        if (change.id != down.id || change.isConsumed) return ShortPressResult.Cancelled
         // DOWN 在胶囊内即可；边缘的小幅手抖也按同一平台 slop 判断，不因越过按钮矩形而中断。
-        if (change.id != down.id || change.isConsumed ||
-            (change.position - down.position).getDistanceSquared() > slop * slop
-        ) return false
+        val moved = (change.position - down.position).getDistanceSquared() > slop * slop
         val released = change.changedToUp()
         change.consume()
-        if (released) return true
+        if (moved) {
+            onMoved(change.position, change.uptimeMillis, released)
+            return ShortPressResult.Moved
+        }
+        if (released) return ShortPressResult.Tap
     }
 }

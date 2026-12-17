@@ -43,18 +43,24 @@ class PlayerViewModel @Inject constructor(
     private var requestedMedia = false
     val uiState: StateFlow<PlayerUiState> = coordinator.uiState
 
-    /** 剥离高频 positionMs / bufferedMs 后的界面骨架状态，供 PlayerScreen 顶层收集。 */
+    /** 剥离高频 positionMs / bufferedMs 与睡眠定时倒计时秒数后的界面骨架状态，供 PlayerScreen 顶层收集。 */
     val chromeState: StateFlow<PlayerUiState> = coordinator.uiState
-        .map { state ->
-            state.copy(
-                playback = state.playback.copy(positionMs = 0L, bufferedMs = 0L),
-            )
-        }
+        .map { it.forChrome() }
         .distinctUntilChanged()
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
-            coordinator.uiState.value.let { it.copy(playback = it.playback.copy(positionMs = 0L, bufferedMs = 0L)) },
+            coordinator.uiState.value.forChrome(),
+        )
+
+    /** 睡眠定时实时剩余时间：仅供睡眠定时面板按需收集，避免倒计时跳秒驱动整页重组。 */
+    val sleepTimerState: StateFlow<SleepTimerState> = coordinator.uiState
+        .map { it.sleepTimer }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            coordinator.uiState.value.sleepTimer,
         )
 
     /** 仅含进度条所需的高频字段，只在底部进度区可见时收集。 */
@@ -130,32 +136,38 @@ class PlayerViewModel @Inject constructor(
     fun endTemporarySpeed() = coordinator.endTemporarySpeed()
     fun consumeError() = coordinator.consumeError()
 
-    private fun withSession(action: (PlaybackSession) -> Unit) {
-        ActivePlaybackSession.active()?.let(action)
-    }
-
-    fun setHardwareDecoderMode(mode: HardwareDecoderMode) = withSession { it.setHardwareDecoderMode(mode) }
-    fun adjustAudioDelay(deltaMs: Long) = withSession { it.adjustAudioDelay(deltaMs) }
-    fun resetAudioDelay() = withSession { it.resetAudioDelay() }
-    fun setSoftwareVolume(volume: Float) = withSession { it.setSoftwareVolume(volume) }
-    fun selectSecondarySubtitleTrack(trackId: String?) = withSession { it.selectSecondarySubtitleTrack(trackId) }
-    fun setSubtitleOutlineWidth(width: Int) = withSession { it.setSubtitleOutlineWidth(width) }
-    fun setSubtitleShadowEnabled(enabled: Boolean) = withSession { it.setSubtitleShadowEnabled(enabled) }
-    fun updateVideoTransform(transform: VideoTransform) = withSession { it.updateVideoTransform(transform) }
-    fun rotateVideo90() = withSession { it.rotateVideo90() }
-    fun toggleVideoMirror() = withSession { it.toggleVideoMirror() }
-    fun resetVideoTransform() = withSession { it.resetVideoTransform() }
-    fun updateVideoColor(adjustment: VideoColorAdjustment) = withSession { it.updateVideoColor(adjustment) }
-    fun resetVideoColor() = withSession { it.resetVideoColor() }
-    fun setDeinterlace(enabled: Boolean) = withSession { it.setDeinterlace(enabled) }
-    fun setAbLoopPointA() = withSession { it.setAbLoopPointA() }
-    fun setAbLoopPointB() = withSession { it.setAbLoopPointB() }
-    fun clearAbLoop() = withSession { it.clearAbLoop() }
-    fun stepFrame(forward: Boolean) = withSession { it.stepFrame(forward) }
-    fun refreshDiagnostics() = withSession { it.refreshDiagnostics() }
-    fun captureScreenshot(onResult: (Result<String>) -> Unit) = withSession { it.captureScreenshot(onResult) }
-    fun jumpToChapter(chapter: MediaChapter) = withSession { it.jumpToChapter(chapter) }
+    fun setHardwareDecoderMode(mode: HardwareDecoderMode) = coordinator.setHardwareDecoderMode(mode)
+    fun adjustAudioDelay(deltaMs: Long) = coordinator.adjustAudioDelay(deltaMs)
+    fun resetAudioDelay() = coordinator.resetAudioDelay()
+    fun setSoftwareVolume(volume: Float) = coordinator.setSoftwareVolume(volume)
+    fun selectSecondarySubtitleTrack(trackId: String?) = coordinator.selectSecondarySubtitleTrack(trackId)
+    fun setSubtitleOutlineWidth(width: Int) = coordinator.setSubtitleOutlineWidth(width)
+    fun setSubtitleShadowEnabled(enabled: Boolean) = coordinator.setSubtitleShadowEnabled(enabled)
+    fun updateVideoTransform(transform: VideoTransform) = coordinator.updateVideoTransform(transform)
+    fun rotateVideo90() = coordinator.rotateVideo90()
+    fun toggleVideoMirror() = coordinator.toggleVideoMirror()
+    fun resetVideoTransform() = coordinator.resetVideoTransform()
+    fun updateVideoColor(adjustment: VideoColorAdjustment) = coordinator.updateVideoColor(adjustment)
+    fun resetVideoColor() = coordinator.resetVideoColor()
+    fun setNightMode(enabled: Boolean) = coordinator.setNightMode(enabled)
+    fun setDeinterlace(enabled: Boolean) = coordinator.setDeinterlace(enabled)
+    fun setAbLoopPointA() = coordinator.setAbLoopPointA()
+    fun setAbLoopPointB() = coordinator.setAbLoopPointB()
+    fun clearAbLoop() = coordinator.clearAbLoop()
+    fun stepFrame(forward: Boolean) = coordinator.stepFrame(forward)
+    fun refreshDiagnostics() = coordinator.refreshDiagnostics()
+    fun captureScreenshot(onResult: (Result<String>) -> Unit) = coordinator.captureScreenshot(onResult)
+    fun jumpToChapter(chapter: MediaChapter) = coordinator.jumpToChapter(chapter)
 
     /** 关闭播放页：结束引擎与会话，避免离开页面后继续出声。 */
     fun closePlayback() = coordinator.closeFromPlayerUi()
 }
+
+/** 睡眠倒计时只保留档位摘要，跳秒不进入界面骨架状态；实时秒数由 sleepTimerState 单独提供。 */
+private fun PlayerUiState.forChrome(): PlayerUiState = copy(
+    playback = playback.copy(positionMs = 0L, bufferedMs = 0L),
+    sleepTimer = when (val timer = sleepTimer) {
+        is SleepTimerState.Countdown -> timer.copy(remainingSeconds = 0L)
+        else -> timer
+    },
+)

@@ -27,6 +27,7 @@ import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.PlaybackPreferences
 import com.privateplayer.domain.model.PlaybackSpeedLimits
 import com.privateplayer.domain.model.SubtitlePreferences
+import com.privateplayer.domain.model.SubtitleTextColor
 import com.privateplayer.domain.model.Media
 import com.privateplayer.domain.model.VideoAspect
 import com.privateplayer.domain.repository.FileTreeRepository
@@ -169,6 +170,10 @@ data class PlayerUiState(
     val softwareVolume: Float = 1.0f,
     val videoTransform: VideoTransform = VideoTransform(),
     val videoColor: VideoColorAdjustment = VideoColorAdjustment(),
+    /** 本次会话是否开启夜间护眼预设；仅临时叠加到画面与字幕，不写回持久化设置。 */
+    val nightModeEnabled: Boolean = false,
+    /** 当前已装载私有视频的本地文件路径，供进度预览抽帧使用；未装载时为 null。 */
+    val mediaFilePath: String? = null,
     val deinterlace: Boolean = false,
     val abLoop: AbLoopState = AbLoopState(),
     val diagnostics: PlaybackDiagnostics = PlaybackDiagnostics(),
@@ -186,6 +191,17 @@ data class PlayerUiState(
         }
 }
 
+/** 夜间护眼预设：在用户当前画面参数基础上叠加柔化偏移（亮度 -12、对比度 -8、饱和度 -10），不覆盖持久化设置。 */
+internal fun applyNightModeColor(base: VideoColorAdjustment): VideoColorAdjustment = VideoColorAdjustment(
+    brightness = (base.brightness - 12).coerceIn(-100, 100),
+    contrast = (base.contrast - 8).coerceIn(-100, 100),
+    saturation = (base.saturation - 10).coerceIn(-100, 100),
+)
+
+/** 夜间护眼字幕样式：仅当用户当前为高刺眼纯白字幕时临时切为护眼暖黄，保留字号/描边/位置不变。 */
+internal fun applyNightModeSubtitle(base: SubtitlePreferences): SubtitlePreferences =
+    if (base.textColor == SubtitleTextColor.WHITE) base.copy(textColor = SubtitleTextColor.YELLOW) else base
+
 /** A 点规则：记录新 A；旧 B 不再位于 A 之后时清除。 */
 internal fun updateAbLoopPointA(current: AbLoopState, positionMs: Long): AbLoopState = current.copy(
     pointAMs = positionMs,
@@ -197,28 +213,6 @@ internal fun updateAbLoopPointB(current: AbLoopState, positionMs: Long): AbLoopS
     val pointA = current.pointAMs ?: return null
     if (positionMs <= pointA) return null
     return current.copy(pointBMs = positionMs)
-}
-
-/**
- * 当前活动会话索引：协调器不在本轮可改文件中，ViewModel 经此转发会话级操作。
- * 会话关闭后立即拒绝继续分发。
- */
-internal object ActivePlaybackSession {
-    private val lock = Any()
-    @Volatile private var current: PlaybackSession? = null
-
-    fun register(session: PlaybackSession) {
-        synchronized(lock) { current = session }
-    }
-
-    fun unregister(session: PlaybackSession) {
-        synchronized(lock) { if (current === session) current = null }
-    }
-
-    fun active(): PlaybackSession? {
-        val session = current ?: return null
-        return session.takeUnless { it.engine.isClosing }
-    }
 }
 
 /** 与 MediaSessionService 同生共死的播放业务；页面不拥有引擎。 */
@@ -244,10 +238,15 @@ internal class PlaybackSession(
     /** 本次装载是否已按媒体记录恢复过字幕选择。 */
     private var subtitleSelectionRestored = false
     private val firstSubtitleStyle = CompletableDeferred<Unit>()
+    /** 夜间护眼开启前的用户画面色彩；手动调节色彩后清空，退出护眼时不再覆盖用户手调结果。 */
+    private var nightModeBaseColor: VideoColorAdjustment? = null
     private val subtitleDelayLock = Any()
     private var requestedMediaId: Long? = null
     private var loadJob: Job? = null
     @Volatile private var loadStage = "尚未装载"
+    private val progressStatsLock = Any()
+    private val loadMetaLock = Any()
+    @Volatile private var loadGeneration = 0L
     private val transitionMutex = Mutex()
     /** UI 请求的队列跳转是否在执行；受理判定在主线程，执行在切源门内。 */
     private val queueSwitchInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -296,7 +295,6 @@ internal class PlaybackSession(
     fun currentTreePath(): String? = currentMedia?.relativePath?.removePrefix("media/")
 
     init {
-        ActivePlaybackSession.register(this)
         scope.launch {
             state
                 .map { QueueNavigationState(hasPrevious = it.hasPrevious, hasNext = it.hasNext) }
@@ -397,7 +395,7 @@ internal class PlaybackSession(
                 settingsRepository.observeSettings().collect { settings ->
                     val first = appliedStyle == null
                     if (settings.subtitle != appliedStyle) {
-                        engine.setSubtitleStyle(settings.subtitle)
+                        applySubtitleStyle(settings.subtitle)
                         appliedStyle = settings.subtitle
                     }
                     state.update {
@@ -435,12 +433,7 @@ internal class PlaybackSession(
                 if (purePlayingTick) {
                     // 高频纯进度帧不争抢切源锁，避免与加载、切集和系统命令互相排队。
                     hasPlayed = true
-                    if (lastTickPosition > 0 && snapshot.positionMs > lastTickPosition) {
-                        val delta = (snapshot.positionMs - lastTickPosition)
-                            .coerceAtMost((snapshot.speed * 1_000L).toLong() + 500L)
-                        watchedDeltaMs += delta
-                    }
-                    lastTickPosition = snapshot.positionMs
+                    accumulateWatchedProgress(snapshot.positionMs, snapshot.speed)
                     state.update { it.copy(playback = snapshot) }
                     return@collect
                 }
@@ -449,13 +442,10 @@ internal class PlaybackSession(
                     val before = state.value.playback
                     if (snapshot.status == PlaybackStatus.PLAYING) {
                         hasPlayed = true
-                        if (lastTickPosition > 0 && snapshot.positionMs > lastTickPosition) {
-                            val delta = (snapshot.positionMs - lastTickPosition)
-                                .coerceAtMost((snapshot.speed * 1_000L).toLong() + 500L)
-                            watchedDeltaMs += delta
-                        }
+                        accumulateWatchedProgress(snapshot.positionMs, snapshot.speed)
+                    } else {
+                        synchronized(progressStatsLock) { lastTickPosition = snapshot.positionMs }
                     }
-                    lastTickPosition = snapshot.positionMs
                     state.update {
                         it.copy(
                             playback = snapshot,
@@ -557,15 +547,11 @@ internal class PlaybackSession(
             return
         }
 
-        loadStage = "建立同目录队列"
-        val queue = buildQueue(media)
-        val index = queue.indexOfFirst {
-            it.mediaId == media.id || it.path == media.relativePath.removePrefix("media/")
-        }.coerceAtLeast(0)
+        // 同目录队列改在起播后由后台协程异步构建，避免目录扫描阻塞首帧。
         state.update {
             it.copy(
-                queue = queue,
-                queueIndex = index,
+                queue = emptyList(),
+                queueIndex = 0,
                 playMode = if (!playModeChosen && currentMedia == null) settings.playback.playMode else it.playMode,
                 autoPlayNext = settings.playback.autoPlayNext,
             )
@@ -590,8 +576,9 @@ internal class PlaybackSession(
         else queue + QueueItem(media.id, path)
     }
 
-    /** 加载并播放指定媒体；保留播放模式与轨道选择之外的引擎设置。 */
+    /** 加载并播放指定媒体；队列与封面改为起播后异步补齐，优先冲向 loadfile 抢首帧。 */
     private suspend fun playMedia(media: Media, settings: AppSettings, autoStart: Boolean) {
+        val generation = nextLoadGeneration()
         loadStage = "解析私有媒体文件"
         val retry = currentMedia?.id == media.id && engine.snapshot.value.status == PlaybackStatus.ERROR
         val retryPosition = engine.snapshot.value.positionMs.takeIf { retry && hasPlayed }
@@ -609,6 +596,7 @@ internal class PlaybackSession(
                         mediaId = media.id,
                         subtitleDelayMs = media.subtitleDelayMs.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS),
                         title = media.displayName,
+                        mediaFilePath = null,
                         error = context.getString(R.string.player_error_file_missing, media.relativePath),
                     )
                 }
@@ -625,41 +613,23 @@ internal class PlaybackSession(
         val startPosition = retryPosition ?: settings.playback.progressMode.positionOnOpen(
             media.playbackPositionMs, media.durationMs,
         )
+        val rememberedSubtitle = media.selectedSubtitleTrackId
         val source = PlaybackSource(
             mediaId = media.id,
             title = media.displayName,
             absolutePath = fileInfo.absolutePath,
             durationHintMs = media.durationMs,
             subtitleFiles = subtitles,
+            preferredSubtitleTrackId = rememberedSubtitle?.takeIf { it != SUBTITLE_OFF },
+            disableInitialSubtitle = rememberedSubtitle == SUBTITLE_OFF,
         )
-        loadStage = "读取会话封面"
-        val artwork = withContext(ioDispatcher) {
-            runCatching {
-                val file = fileLocator.thumbnailFile(media.thumbnailPath) ?: return@runCatching null
-                val expectedLength = file.length()
-                if (expectedLength <= 0L || expectedLength > MAX_ARTWORK_BYTES) return@runCatching null
-                file.inputStream().use { input ->
-                    val bytes = ByteArray(expectedLength.toInt() + 1)
-                    var length = 0
-                    while (length < bytes.size) {
-                        val count = input.read(bytes, length, bytes.size - length)
-                        if (count < 0) break
-                        if (count == 0) continue
-                        length += count
-                    }
-                    if (length != expectedLength.toInt()) null else bytes.copyOf(length)
-                }
-            }.getOrNull()
-        }
         if (engine.snapshot.value.status != PlaybackStatus.ENDED) persistProgress()
         switchSpeedMedia(SessionMedia(
             mediaId = media.id,
             title = media.displayName.substringAfterLast('/').substringAfterLast('\\'),
             durationMs = media.durationMs,
-            artworkData = artwork,
         ))
-        watchedDeltaMs = 0L
-        lastTickPosition = startPosition
+        resetProgressStats(startPosition)
         if (!retry) {
             playCountRecorded = false
             hasPlayed = false
@@ -681,10 +651,20 @@ internal class PlaybackSession(
             engine.setVideoColor(retained.videoColor)
             engine.setDeinterlace(retained.deinterlace)
             engine.setSubtitleDelay(delay)
+            // 夜间护眼开启时切集后保持对新片应用护眼字幕样式。
+            if (retained.nightModeEnabled) {
+                engine.setSubtitleStyle(applyNightModeSubtitle(retained.subtitlePrefs))
+            }
             state.update {
                 it.copy(
                     isLoading = true,
-                    playback = PlaybackSnapshot(),
+                    playback = PlaybackSnapshot(
+                        status = PlaybackStatus.LOADING,
+                        positionMs = startPosition,
+                        durationMs = media.durationMs.coerceAtLeast(0L),
+                        playWhenReady = autoStart,
+                        mediaId = media.id,
+                    ),
                     audioTracks = emptyList(),
                     subtitleTracks = emptyList(),
                     selectedAudioTrackId = null,
@@ -695,6 +675,7 @@ internal class PlaybackSession(
                     softwareVolume = retained.softwareVolume,
                     videoTransform = retained.videoTransform,
                     videoColor = retained.videoColor,
+                    mediaFilePath = fileInfo.absolutePath,
                     deinterlace = retained.deinterlace,
                     abLoop = AbLoopState(),
                     chapters = emptyList(),
@@ -721,6 +702,92 @@ internal class PlaybackSession(
         } catch (error: Exception) {
             engine.pause()
             state.update { it.copy(isLoading = false, error = error.message ?: context.getString(R.string.player_error_play_video)) }
+            return
+        }
+        launchQueueLoad(media, generation)
+        launchArtworkLoad(media, generation)
+    }
+
+    /** 起播后异步构建同目录队列；generation 不匹配时丢弃，避免旧加载串片改写当前队列。 */
+    private fun launchQueueLoad(media: Media, generation: Long) {
+        scope.launch(ioDispatcher) {
+            val queue = try {
+                buildQueue(media)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                synchronized(loadMetaLock) {
+                    if (generation == loadGeneration) {
+                        reportError(error.message ?: context.getString(R.string.player_error_open_file))
+                    }
+                }
+                return@launch
+            }
+            val index = queue.indexOfFirst {
+                it.mediaId == media.id || it.path == media.relativePath.removePrefix("media/")
+            }.coerceAtLeast(0)
+            synchronized(loadMetaLock) {
+                if (generation == loadGeneration) {
+                    state.update { it.copy(queue = queue, queueIndex = index) }
+                }
+            }
+        }
+    }
+
+    /** 起播后异步读取会话封面；完成时若已切到下一次加载则丢弃。 */
+    private fun launchArtworkLoad(media: Media, generation: Long) {
+        scope.launch(ioDispatcher) {
+            val artwork = readArtworkData(media)
+            if (!isCurrentLoad(generation)) return@launch
+            synchronized(speedLock) {
+                if (!isCurrentLoad(generation)) return@launch
+                val current = mutableMedia.value ?: return@launch
+                if (current.mediaId == media.id) {
+                    mutableMedia.value = current.copy(artworkData = artwork)
+                }
+            }
+        }
+    }
+
+    private fun readArtworkData(media: Media): ByteArray? = runCatching {
+        val file = fileLocator.thumbnailFile(media.thumbnailPath) ?: return@runCatching null
+        val expectedLength = file.length()
+        if (expectedLength <= 0L || expectedLength > MAX_ARTWORK_BYTES) return@runCatching null
+        file.inputStream().use { input ->
+            val bytes = ByteArray(expectedLength.toInt() + 1)
+            var length = 0
+            while (length < bytes.size) {
+                val count = input.read(bytes, length, bytes.size - length)
+                if (count < 0) break
+                if (count == 0) continue
+                length += count
+            }
+            if (length != expectedLength.toInt()) null else bytes.copyOf(length)
+        }
+    }.getOrNull()
+
+    private fun nextLoadGeneration(): Long = synchronized(loadMetaLock) { ++loadGeneration }
+
+    private fun isCurrentLoad(generation: Long): Boolean = synchronized(loadMetaLock) {
+        generation == loadGeneration
+    }
+
+    /** 记录已观看增量；与 persistProgress 的清零点共用同一把锁，避免并发丢增量。 */
+    private fun accumulateWatchedProgress(positionMs: Long, speed: Float) {
+        synchronized(progressStatsLock) {
+            if (lastTickPosition > 0 && positionMs > lastTickPosition) {
+                val delta = (positionMs - lastTickPosition)
+                    .coerceAtMost((speed * 1_000L).toLong() + 500L)
+                watchedDeltaMs += delta
+            }
+            lastTickPosition = positionMs
+        }
+    }
+
+    private fun resetProgressStats(startPosition: Long) {
+        synchronized(progressStatsLock) {
+            watchedDeltaMs = 0L
+            lastTickPosition = startPosition
         }
     }
 
@@ -924,12 +991,9 @@ internal class PlaybackSession(
 
     fun setAspect(aspect: VideoAspect) = engine.setAspect(aspect)
 
-    fun setHardwareDecoderMode(mode: HardwareDecoderMode) {
+    fun applyHardwareDecoderMode(mode: HardwareDecoderMode) {
         engine.setHardwareDecoderMode(mode)
         state.update { it.copy(playbackPrefs = it.playbackPrefs.copy(hardwareDecoderMode = mode)) }
-        launchSettingsWrite(R.string.player_error_save_playback_settings) {
-            settingsRepository.setHardwareDecoderMode(mode)
-        }
     }
 
     fun adjustAudioDelay(deltaMs: Long) {
@@ -969,19 +1033,45 @@ internal class PlaybackSession(
     fun setSubtitleOutlineWidth(width: Int) {
         val bounded = width.coerceIn(MIN_SUBTITLE_OUTLINE_WIDTH, MAX_SUBTITLE_OUTLINE_WIDTH)
         val preferences = state.value.subtitlePrefs.copy(outlineWidth = bounded)
-        engine.setSubtitleStyle(preferences)
+        applySubtitleStyle(preferences)
         state.update { it.copy(subtitlePrefs = preferences) }
-        launchSettingsWrite(R.string.player_error_subtitle_settings_save) {
-            settingsRepository.setSubtitleOutlineWidth(bounded)
-        }
     }
 
     fun setSubtitleShadowEnabled(enabled: Boolean) {
         val preferences = state.value.subtitlePrefs.copy(shadowEnabled = enabled)
-        engine.setSubtitleStyle(preferences)
+        applySubtitleStyle(preferences)
         state.update { it.copy(subtitlePrefs = preferences) }
-        launchSettingsWrite(R.string.player_error_subtitle_settings_save) {
-            settingsRepository.setSubtitleShadowEnabled(enabled)
+    }
+
+    /** 向引擎发送字幕样式：夜间护眼开启时自动叠加护眼字幕，不修改用户持久化偏好。 */
+    private fun applySubtitleStyle(preferences: SubtitlePreferences) {
+        engine.setSubtitleStyle(
+            if (state.value.nightModeEnabled) applyNightModeSubtitle(preferences) else preferences,
+        )
+    }
+
+    /** 会话级夜间护眼开关：只作用于当前播放会话的引擎与状态，不写回任何持久化设置。 */
+    fun setNightMode(enabled: Boolean) {
+        val current = state.value
+        if (enabled == current.nightModeEnabled) return
+        if (enabled) {
+            val baseColor = current.videoColor
+            nightModeBaseColor = baseColor
+            val nightColor = applyNightModeColor(baseColor)
+            engine.setVideoColor(nightColor)
+            engine.setSubtitleStyle(applyNightModeSubtitle(current.subtitlePrefs))
+            state.update { it.copy(nightModeEnabled = true, videoColor = nightColor) }
+        } else {
+            val restoreColor = nightModeBaseColor
+            nightModeBaseColor = null
+            engine.setSubtitleStyle(current.subtitlePrefs)
+            if (restoreColor != null) {
+                engine.setVideoColor(restoreColor)
+                state.update { it.copy(nightModeEnabled = false, videoColor = restoreColor) }
+            } else {
+                // 开启期间用户手动调过色彩：保留手调结果，只恢复字幕与开关状态。
+                state.update { it.copy(nightModeEnabled = false) }
+            }
         }
     }
 
@@ -1004,6 +1094,7 @@ internal class PlaybackSession(
     fun resetVideoTransform() = updateVideoTransform(VideoTransform())
 
     fun updateVideoColor(adjustment: VideoColorAdjustment) {
+        if (state.value.nightModeEnabled) nightModeBaseColor = null
         engine.setVideoColor(adjustment)
         state.update { it.copy(videoColor = adjustment) }
     }
@@ -1184,7 +1275,7 @@ internal class PlaybackSession(
 
     /** 拖动字幕外观滑块时即时预览到引擎，不写 DataStore。 */
     fun previewSubtitleStyle(preferences: SubtitlePreferences) {
-        engine.setSubtitleStyle(preferences)
+        applySubtitleStyle(preferences)
     }
 
     /** 设置睡眠定时：支持按分钟倒计时或播完本集自动暂停。 */
@@ -1378,8 +1469,11 @@ internal class PlaybackSession(
         val media = currentMedia ?: return
         val snapshot = engine.snapshot.value
         if (!hasPlayed || snapshot.mediaId != media.id) return
-        val watched = watchedDeltaMs
-        watchedDeltaMs = 0L
+        val watched = synchronized(progressStatsLock) {
+            val pending = watchedDeltaMs
+            watchedDeltaMs = 0L
+            pending
+        }
         // 片尾后关闭会话也会保存；最后一帧的时间戳可能早于容器时长。
         val position = if (snapshot.status == PlaybackStatus.ENDED && snapshot.durationMs > 0L) {
             snapshot.durationMs
@@ -1391,30 +1485,13 @@ internal class PlaybackSession(
         saveProgress(PlaybackProgress(media.id, position, snapshot.durationMs, watched, playIncrement))
     }
 
-    private fun launchSettingsWrite(@StringRes errorRes: Int, write: suspend () -> Unit) {
-        scope.launch {
-            try {
-                write()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Exception) {
-                reportError(
-                    context.getString(
-                        errorRes,
-                        error.message ?: context.getString(R.string.player_unknown_error),
-                    ),
-                )
-            }
-        }
-    }
-
     fun reportError(message: String) {
         state.update { it.copy(isLoading = false, error = message) }
     }
 
     /** 与切源及外部命令串行；完成持久化入队后才销毁唯一原生引擎。 */
     suspend fun closeAndRelease() = transitionMutex.withLock {
-        ActivePlaybackSession.unregister(this)
+        synchronized(loadMetaLock) { loadGeneration++ }
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         pausedPersistJob?.cancel()
@@ -1436,7 +1513,7 @@ internal class PlaybackSession(
         private const val MAX_AUDIO_DELAY_MS = 5_000L
         private const val MIN_SOFTWARE_VOLUME = 0.5f
         private const val MAX_SOFTWARE_VOLUME = 2.0f
-        private const val MIN_SUBTITLE_OUTLINE_WIDTH = 0
-        private const val MAX_SUBTITLE_OUTLINE_WIDTH = 6
+        internal const val MIN_SUBTITLE_OUTLINE_WIDTH = 0
+        internal const val MAX_SUBTITLE_OUTLINE_WIDTH = 6
     }
 }

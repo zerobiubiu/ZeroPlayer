@@ -24,11 +24,9 @@ import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,7 +89,6 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
     private var requestedDeinterlace = false
     private lateinit var subtitleStyle: MpvSubtitleStyle
     private var scaletempoActive = false
-    private var scaletempoUnloadJob: Job? = null
 
     // 增量缓存由 JNI 回调直接推送的属性值，避免高频回调触发全量同步 getProperty* 风暴。
     private var observedSpeed = 1.0f
@@ -327,6 +324,10 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
 
     override suspend fun load(source: PlaybackSource, startPositionMs: Long, autoPlay: Boolean) {
         try {
+            val hintDuration = source.durationHintMs.coerceAtLeast(0L)
+            val initialPosition = startPositionMs.coerceAtLeast(0L).let {
+                if (hintDuration > 0L) it.coerceAtMost(hintDuration) else it
+            }
             val local = LocalSource(
                 path = privateFile(source.absolutePath, "媒体", File(appContext.filesDir, "media")),
                 subtitles = source.subtitleFiles.map {
@@ -338,7 +339,9 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                         File(appContext.cacheDir, SUBTITLE_UTF8_CACHE_DIR),
                     )
                 },
-                startPositionMs = startPositionMs.coerceAtLeast(0L),
+                startPositionMs = initialPosition,
+                preferredSubtitleTrackId = source.preferredSubtitleTrackId,
+                disableInitialSubtitle = source.disableInitialSubtitle,
             )
             synchronized(lock) {
                 check(!released) { "播放引擎已释放" }
@@ -349,8 +352,8 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                 fileLoaded = false
                 playbackRestarted = false
                 desiredPaused = !autoPlay
-                observedPositionMs = 0L
-                observedDurationMs = 0L
+                observedPositionMs = initialPosition
+                observedDurationMs = hintDuration
                 observedBufferedMs = 0L
                 observedPaused = true
                 observedEof = false
@@ -367,14 +370,16 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                     status = PlaybackStatus.LOADING,
                     mediaId = source.mediaId,
                     playWhenReady = autoPlay,
-                    positionMs = 0L,
-                    durationMs = 0L,
+                    positionMs = initialPosition,
+                    durationMs = hintDuration,
                     bufferedMs = 0L,
                     errorMessage = null,
                 )
                 // 初始断点属于本次 loadfile；不能先启动零秒处，再用 FILE_LOADED 的异步 seek 补救。
                 // 新文件的默认轨由解复用器选定，在获知 codec 前不沿用上一轨的 ASS 覆盖。
                 subtitleStyle.apply(instance, requestedSubtitleStyle, null)
+                // 换片且当前为常速时静默卸载变速滤镜，避免新片起播时带着无用的重采样滤镜。
+                unloadScaletempoIfUnityLocked(instance)
                 instance.setPropertyBoolean("pause", true)
                 loadFileAt(instance, local)
             }
@@ -437,7 +442,11 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
                     playWhenReady = false,
                     positionMs = if (fileLoaded) observedPositionMs else _snapshot.value.positionMs,
                 )
-                nativeActionLocked("暂停") { instance.setPropertyBoolean("pause", true) }
+                nativeActionLocked("暂停") {
+                    instance.setPropertyBoolean("pause", true)
+                    // 已暂停且为常速时静默卸载变速滤镜，避免播放途中拆滤镜造成音频微断。
+                    unloadScaletempoIfUnityLocked(instance)
+                }
             }
         }
     }
@@ -583,7 +592,7 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
 
     override fun setHardwareDecoderMode(mode: HardwareDecoderMode) {
         synchronized(lock) {
-            if (released) return
+            if (released || mode == requestedHwdecMode) return
             requestedHwdecMode = mode
             player?.let { current ->
                 nativeActionLocked("切换解码模式") {
@@ -834,31 +843,23 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         surfaceAttached = false
     }
 
-    /** 非 1× 时立刻挂载 scaletempo2 保证连续调速无卡顿；回到 1× 稳定后延迟旁路以省常速重采样开销。 */
+    /**
+     * 非 1× 时立刻挂载 scaletempo2 保证连续调速无卡顿；
+     * 回到常速时保留滤镜，仅在暂停或换片时静默卸载，避免播放途中重建音频滤镜链导致微断。
+     */
     private fun syncScaletempoFilterLocked(instance: MPVLib, speed: Float) {
         val needsFilter = abs(speed - 1.0f) > SPEED_UNITY_EPSILON
-        if (needsFilter) {
-            scaletempoUnloadJob?.cancel()
-            scaletempoUnloadJob = null
-            if (!scaletempoActive) {
-                instance.setPropertyString("af", "scaletempo2")
-                scaletempoActive = true
-            }
-        } else if (scaletempoActive && scaletempoUnloadJob == null) {
-            scaletempoUnloadJob = scope.launch {
-                delay(SCALETEMPO_UNLOAD_DELAY_MS)
-                synchronized(lock) {
-                    scaletempoUnloadJob = null
-                    val current = player
-                    if (!released && current != null && scaletempoActive && abs(requestedSpeed - 1.0f) <= SPEED_UNITY_EPSILON) {
-                        nativeActionLocked("卸载变速滤镜") {
-                            current.setPropertyString("af", "")
-                            scaletempoActive = false
-                        }
-                    }
-                }
-            }
+        if (needsFilter && !scaletempoActive) {
+            instance.setPropertyString("af", "scaletempo2")
+            scaletempoActive = true
         }
+    }
+
+    /** 已暂停或换片且当前为常速时静默卸载变速滤镜；播放途中不调用，防止音频微断。 */
+    private fun unloadScaletempoIfUnityLocked(instance: MPVLib) {
+        if (!scaletempoActive || abs(requestedSpeed - 1.0f) > SPEED_UNITY_EPSILON) return
+        instance.setPropertyString("af", "")
+        scaletempoActive = false
     }
 
     private fun handleNativeMessage(instance: MPVLib, message: NativeMessage): MessageImpact = when (message) {
@@ -1042,8 +1043,21 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         if (instance.getPropertyString("path") != local.path) return
         fileLoaded = true
         local.subtitles.forEach { instance.command(arrayOf("sub-add", it, "auto")) }
-        instance.setPropertyBoolean("pause", desiredPaused)
+        // 先刷新轨道列表，再在解暂停前应用初始字幕意图，避免首帧闪现默认字幕后再消失或跳轨。
         refreshTracksLocked(instance)
+        if (local.disableInitialSubtitle) {
+            instance.setPropertyString("sid", "no")
+            refreshTracksLocked(instance)
+        } else {
+            val preferred = local.preferredSubtitleTrackId
+            val preferredTrack = preferred?.let { id -> _subtitleTracks.value.firstOrNull { it.id == id } }
+            if (preferredTrack != null) {
+                instance.setPropertyString("sid", preferredTrack.id)
+                subtitleStyle.apply(instance, requestedSubtitleStyle, preferredTrack.codec)
+                refreshTracksLocked(instance)
+            }
+        }
+        instance.setPropertyBoolean("pause", desiredPaused)
         refreshChaptersLocked(instance)
         refreshSnapshotLocked(instance)
     }
@@ -1287,6 +1301,8 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         val path: String,
         val subtitles: List<String>,
         val startPositionMs: Long,
+        val preferredSubtitleTrackId: String?,
+        val disableInitialSubtitle: Boolean,
     )
 
     private enum class MessageImpact { NONE, PROGRESS, URGENT, TRACKS }
@@ -1313,7 +1329,6 @@ class MpvPlaybackEngine(context: Context) : PlaybackEngine {
         const val PROGRESS_EMIT_INTERVAL_MS = 200L
         const val MAX_DRAIN_BATCH = 64
         const val SPEED_UNITY_EPSILON = 0.005f
-        const val SCALETEMPO_UNLOAD_DELAY_MS = 2_500L
         const val SUBTITLE_UTF8_CACHE_DIR = "subtitles-utf8"
     }
 }

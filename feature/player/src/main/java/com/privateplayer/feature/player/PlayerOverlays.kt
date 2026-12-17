@@ -2,9 +2,15 @@ package com.privateplayer.feature.player
 
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +26,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,9 +42,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
@@ -66,18 +77,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -93,12 +111,11 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatDuration
+import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.feature.player.R
@@ -284,6 +301,9 @@ fun PlayerBottomControls(
     onLock: () -> Unit = {},
     chapters: List<MediaChapter> = emptyList(),
     abLoop: AbLoopState = AbLoopState(),
+    previewFrame: ImageBitmap? = null,
+    onRequestPreviewFrame: ((Long) -> Unit)? = null,
+    onChapterSnapHaptic: (() -> Unit)? = null,
 ) {
     PlayerBottomControlsLayout(
         status = snapshot.status,
@@ -302,6 +322,9 @@ fun PlayerBottomControls(
                 onScrubbingChanged = onScrubbingChanged,
                 chapters = chapters,
                 abLoop = abLoop,
+                previewFrame = previewFrame,
+                onRequestPreviewFrame = onRequestPreviewFrame,
+                onChapterSnapHaptic = onChapterSnapHaptic,
             )
         },
         onSeekBack = onSeekBack,
@@ -332,6 +355,9 @@ internal fun PlayerBottomControlsHost(
     onLock: () -> Unit = {},
     chapters: List<MediaChapter> = emptyList(),
     abLoop: AbLoopState = AbLoopState(),
+    previewFrame: ImageBitmap? = null,
+    onRequestPreviewFrame: ((Long) -> Unit)? = null,
+    onChapterSnapHaptic: (() -> Unit)? = null,
 ) {
     PlayerBottomControlsLayout(
         status = status,
@@ -345,6 +371,9 @@ internal fun PlayerBottomControlsHost(
                 onScrubbingChanged = onScrubbingChanged,
                 chapters = chapters,
                 abLoop = abLoop,
+                previewFrame = previewFrame,
+                onRequestPreviewFrame = onRequestPreviewFrame,
+                onChapterSnapHaptic = onChapterSnapHaptic,
             )
         },
         onSeekBack = onSeekBack,
@@ -459,6 +488,7 @@ private data class SeekScrub(
     val fraction: Float,
     val cancelled: Boolean,
     val basePositionMs: Long,
+    val snappedChapterStartMs: Long? = null,
 )
 
 @Composable
@@ -469,6 +499,9 @@ private fun PlayerProgressSection(
     onScrubbingChanged: (Boolean) -> Unit,
     chapters: List<MediaChapter> = emptyList(),
     abLoop: AbLoopState = AbLoopState(),
+    previewFrame: ImageBitmap? = null,
+    onRequestPreviewFrame: ((Long) -> Unit)? = null,
+    onChapterSnapHaptic: (() -> Unit)? = null,
 ) {
     var scrub by remember { mutableStateOf<SeekScrub?>(null) }
     val duration = progress.durationMs.coerceAtLeast(0L)
@@ -534,8 +567,15 @@ private fun PlayerProgressSection(
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val hasFrame = previewFrame != null
         val thumbDiameter = if (scrub != null) PlayerTokens.SeekThumbSizeActive else PlayerTokens.SeekThumbSize
-        val bubbleWidth = 148.dp
+        val bubbleWidth = if (hasFrame) 176.dp else 148.dp
+        val bubbleYOffset = when {
+            hasFrame && fontScale >= 1.5f -> (-196).dp
+            hasFrame -> (-176).dp
+            fontScale >= 1.5f -> (-96).dp
+            else -> (-78).dp
+        }
         val thumbX = (maxWidth - thumbDiameter) * shownFraction + thumbDiameter / 2
         val bubbleX = (thumbX - bubbleWidth / 2).coerceIn(
             0.dp,
@@ -548,8 +588,9 @@ private fun PlayerProgressSection(
                 deltaMs = targetMs - active.basePositionMs,
                 cancelled = active.cancelled,
                 chapters = chapters,
+                previewFrame = if (active.cancelled) null else previewFrame,
                 modifier = Modifier
-                    .offset(x = bubbleX, y = (-76).dp)
+                    .offset(x = bubbleX, y = bubbleYOffset)
                     .width(bubbleWidth),
             )
         }
@@ -560,27 +601,46 @@ private fun PlayerProgressSection(
             description = progressDescription,
             timeStateDescription = timeText,
             scrubbing = scrub != null,
+            snappedChapterStartMs = scrub?.snappedChapterStartMs,
             modifier = Modifier.fillMaxWidth().height(PlayerTokens.MinTouchTarget),
             durationMs = duration,
             chapters = chapters,
             abLoop = abLoop,
             onScrubStart = { fraction ->
                 val currentBase = progress.positionMs.coerceAtLeast(0L)
+                val snapped = snapFractionToChapter(fraction, duration, chapters)
                 scrub = SeekScrub(
-                    startFraction = fraction,
-                    fraction = fraction,
+                    startFraction = snapped.fraction,
+                    fraction = snapped.fraction,
                     cancelled = false,
                     basePositionMs = currentBase,
+                    snappedChapterStartMs = snapped.snappedChapter?.startMs,
                 )
                 onScrubbingChanged(true)
-                onSeekPreview(fraction)
+                onSeekPreview(snapped.fraction)
+                onRequestPreviewFrame?.invoke((snapped.fraction * duration).toLong())
             },
             onScrubMove = { fraction, dyDp ->
                 val current = scrub ?: return@PlayerSeekSlider
                 val cancelledNow = dyDp < -CANCEL_VERTICAL_DP
-                val nextFraction = if (cancelledNow) current.startFraction else fraction
-                scrub = current.copy(fraction = nextFraction, cancelled = cancelledNow)
-                onSeekPreview(nextFraction)
+                val snapped = if (cancelledNow) {
+                    ChapterSnapResult(current.startFraction, null)
+                } else {
+                    snapFractionToChapter(fraction, duration, chapters)
+                }
+                val snappedStartMs = snapped.snappedChapter?.startMs
+                if (!cancelledNow && snappedStartMs != null && snappedStartMs != current.snappedChapterStartMs) {
+                    onChapterSnapHaptic?.invoke()
+                }
+                scrub = current.copy(
+                    fraction = snapped.fraction,
+                    cancelled = cancelledNow,
+                    snappedChapterStartMs = snappedStartMs,
+                )
+                onSeekPreview(snapped.fraction)
+                if (!cancelledNow) {
+                    onRequestPreviewFrame?.invoke((snapped.fraction * duration).toLong())
+                }
             },
             onScrubEnd = {
                 val current = scrub
@@ -602,6 +662,7 @@ private fun SeekScrubBubble(
     deltaMs: Long,
     cancelled: Boolean,
     chapters: List<MediaChapter> = emptyList(),
+    previewFrame: ImageBitmap? = null,
     modifier: Modifier = Modifier,
 ) {
     val targetText = if (targetMs <= 0L) "00:00" else formatDuration(targetMs)
@@ -610,33 +671,52 @@ private fun SeekScrubBubble(
     val deltaText = stringResource(R.string.player_seek_delta_format, sign, "${magnitude / 1_000L}")
     val cancelText = stringResource(R.string.player_seek_cancel_hint)
     val chapterTitle = chapters.lastOrNull { it.startMs <= targetMs }?.title?.takeIf { it.isNotBlank() }
-    Column(
-        modifier = modifier
-            .background(PlayerTokens.HudScrim, PlayerTokens.HudShape)
-            .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+    Surface(
+        color = PlayerTokens.GlassScrim,
+        shape = PlayerTokens.HudShape,
+        border = BorderStroke(1.dp, PlayerTokens.LockBorder),
+        modifier = modifier,
     ) {
-        Text(
-            text = targetText,
-            style = MaterialTheme.typography.titleSmall.tabular(),
-            color = PlayerText,
-            maxLines = 1,
-        )
-        if (chapterTitle != null) {
-            Text(
-                text = chapterTitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = PlayerTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Column(modifier = Modifier.padding(Spacing.xs)) {
+            if (previewFrame != null) {
+                val frameShape = RoundedCornerShape(Radius.thumbnail)
+                Image(
+                    bitmap = previewFrame,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(frameShape)
+                        .border(1.dp, PlayerTokens.LockBorder, frameShape),
+                )
+                Spacer(Modifier.height(Spacing.xs))
+            }
+            Column(modifier = Modifier.padding(horizontal = Spacing.xs)) {
+                Text(
+                    text = targetText,
+                    style = MaterialTheme.typography.titleSmall.tabular(),
+                    color = PlayerText,
+                    maxLines = 1,
+                )
+                if (chapterTitle != null) {
+                    Text(
+                        text = chapterTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PlayerTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = if (cancelled) "$deltaText · $cancelText" else deltaText,
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = if (cancelled) PlayerTokens.Warning else PlayerTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        Text(
-            text = if (cancelled) "$deltaText · $cancelText" else deltaText,
-            style = MaterialTheme.typography.labelSmall.tabular(),
-            color = if (cancelled) PlayerTokens.Warning else PlayerTextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -656,6 +736,7 @@ private fun PlayerSeekSlider(
     durationMs: Long = 0L,
     chapters: List<MediaChapter> = emptyList(),
     abLoop: AbLoopState = AbLoopState(),
+    snappedChapterStartMs: Long? = null,
 ) {
     val density = LocalDensity.current
     val currentStart by rememberUpdatedState(onScrubStart)
@@ -664,18 +745,48 @@ private fun PlayerSeekSlider(
     val currentCancel by rememberUpdatedState(onScrubCancel)
     val trackHeight by animateDpAsState(
         targetValue = if (scrubbing) PlayerTokens.SeekTrackHeightActive else PlayerTokens.SeekTrackHeight,
+        animationSpec = tween(140),
         label = "seekTrackHeight",
     )
     val thumbDiameter by animateDpAsState(
         targetValue = if (scrubbing) PlayerTokens.SeekThumbSizeActive else PlayerTokens.SeekThumbSize,
+        animationSpec = tween(140),
         label = "seekThumbDiameter",
     )
-    BoxWithConstraints(
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (scrubbing) 1f else 0f,
+        animationSpec = tween(160),
+        label = "seekGlowAlpha",
+    )
+    val chapterMarks = remember(durationMs, chapters) {
+        if (durationMs > 0L && chapters.size > 1) {
+            chapters.mapNotNull { chapter ->
+                if (chapter.startMs <= 0L || chapter.startMs >= durationMs) {
+                    null
+                } else {
+                    chapter.startMs to (chapter.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+        } else {
+            emptyList()
+        }
+    }
+    val pointAFraction = abLoop.pointAMs
+        ?.takeIf { durationMs > 0L }
+        ?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+    val pointBFraction = abLoop.pointBMs
+        ?.takeIf { durationMs > 0L }
+        ?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+    val clampedFraction = fraction.coerceIn(0f, 1f)
+    val clampedBuffered = bufferedFraction.coerceIn(0f, 1f)
+
+    // 单 Canvas Draw 阶段绘制全量轨道、缓冲、A-B 区间、章节刻度与发光游标，消除高频进度更新时的多 Box 布局开销。
+    Canvas(
         modifier = modifier
             .semantics {
                 contentDescription = description
                 stateDescription = timeStateDescription
-                progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(clampedFraction, 0f..1f)
                 if (enabled) {
                     setProgress { value ->
                         val target = value.coerceIn(0f, 1f)
@@ -713,87 +824,108 @@ private fun PlayerSeekSlider(
                 }
             },
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxWidth()
-                .height(trackHeight)
-                .background(PlayerTokens.TrackInactive, PlayerTokens.TrackShape),
+        val width = size.width
+        val centerY = size.height / 2f
+        val trackH = trackHeight.toPx()
+        val trackTop = centerY - trackH / 2f
+        val corner = CornerRadius(trackH / 2f, trackH / 2f)
+        val thumbRadius = thumbDiameter.toPx() / 2f
+        val thumbCenterX = (thumbRadius + (width - thumbRadius * 2f).coerceAtLeast(0f) * clampedFraction)
+            .coerceIn(thumbRadius, (width - thumbRadius).coerceAtLeast(thumbRadius))
+
+        // 1. 未播放基线
+        drawRoundRect(
+            color = PlayerTokens.TrackInactive,
+            topLeft = Offset(0f, trackTop),
+            size = Size(width, trackH),
+            cornerRadius = corner,
         )
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxWidth(bufferedFraction.coerceIn(0f, 1f))
-                .height(trackHeight)
-                .background(PlayerTokens.BufferedTrack, PlayerTokens.TrackShape),
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .height(trackHeight)
-                .background(PlayerAccent, PlayerTokens.TrackShape),
-        )
-        val chapterFractions = if (durationMs > 0L && chapters.size > 1) {
-            chapters.mapNotNull { chapter ->
-                if (chapter.startMs <= 0L || chapter.startMs >= durationMs) {
-                    null
-                } else {
-                    (chapter.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                }
+        // 2. 缓冲轨
+        if (clampedBuffered > 0f) {
+            drawRoundRect(
+                color = PlayerTokens.BufferedTrack,
+                topLeft = Offset(0f, trackTop),
+                size = Size((width * clampedBuffered).coerceAtLeast(trackH), trackH),
+                cornerRadius = corner,
+            )
+        }
+        // 3. 已播微光丝线轨
+        val activeWidth = (width * clampedFraction).coerceIn(0f, width)
+        if (activeWidth > 0f) {
+            if (glowAlpha > 0.01f) {
+                val glowH = trackH + 6.dp.toPx()
+                drawRoundRect(
+                    color = PlayerAccent.copy(alpha = 0.24f * glowAlpha),
+                    topLeft = Offset(0f, centerY - glowH / 2f),
+                    size = Size(activeWidth.coerceAtLeast(glowH), glowH),
+                    cornerRadius = CornerRadius(glowH / 2f, glowH / 2f),
+                )
             }
-        } else {
-            emptyList()
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(PlayerAccent.copy(alpha = 0.86f), PlayerAccent),
+                    startX = 0f,
+                    endX = activeWidth.coerceAtLeast(1f),
+                ),
+                topLeft = Offset(0f, trackTop),
+                size = Size(activeWidth.coerceAtLeast(trackH), trackH),
+                cornerRadius = corner,
+            )
         }
-        val pointAFraction = abLoop.pointAMs
-            ?.takeIf { durationMs > 0L }
-            ?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
-        val pointBFraction = abLoop.pointBMs
-            ?.takeIf { durationMs > 0L }
-            ?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+        // 4. A-B 区间高亮条
         if (pointAFraction != null && pointBFraction != null && pointBFraction > pointAFraction) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(x = maxWidth * pointAFraction)
-                    .width(maxWidth * (pointBFraction - pointAFraction))
-                    .height(trackHeight)
-                    .background(PlayerTokens.Warning.copy(alpha = 0.38f), PlayerTokens.TrackShape),
+            val startX = width * pointAFraction
+            val spanW = (width * (pointBFraction - pointAFraction)).coerceAtLeast(trackH)
+            drawRoundRect(
+                color = PlayerTokens.Warning.copy(alpha = 0.44f),
+                topLeft = Offset(startX, trackTop),
+                size = Size(spanW, trackH),
+                cornerRadius = corner,
             )
         }
-        chapterFractions.forEach { markFraction ->
-            val tickWidth = 2.dp
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(
-                        x = (maxWidth * markFraction - tickWidth / 2)
-                            .coerceIn(0.dp, (maxWidth - tickWidth).coerceAtLeast(0.dp)),
-                    )
-                    .width(tickWidth)
-                    .height(10.dp)
-                    .background(PlayerText.copy(alpha = 0.7f), PlayerTokens.TrackShape),
+        // 5. 章节刻度（命中磁吸的章节刻度点亮为琥珀金并轻微加高）
+        val tickWidth = 2.dp.toPx()
+        val normalTickH = 8.dp.toPx()
+        val snappedTickH = 12.dp.toPx()
+        chapterMarks.forEach { (startMs, markFraction) ->
+            val isSnapped = snappedChapterStartMs != null && snappedChapterStartMs == startMs
+            val tickH = if (isSnapped) snappedTickH else normalTickH
+            val x = (width * markFraction - tickWidth / 2f).coerceIn(0f, (width - tickWidth).coerceAtLeast(0f))
+            drawRoundRect(
+                color = if (isSnapped) PlayerTokens.Warning else PlayerText.copy(alpha = 0.72f),
+                topLeft = Offset(x, centerY - tickH / 2f),
+                size = Size(tickWidth, tickH),
+                cornerRadius = CornerRadius(tickWidth / 2f, tickWidth / 2f),
             )
         }
+        // 6. A/B 端点圆点
+        val abDotRadius = 3.5.dp.toPx()
         listOfNotNull(pointAFraction, pointBFraction).forEach { markFraction ->
-            val markerSize = 6.dp
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(
-                        x = (maxWidth * markFraction - markerSize / 2)
-                            .coerceIn(0.dp, (maxWidth - markerSize).coerceAtLeast(0.dp)),
-                    )
-                    .size(markerSize)
-                    .background(PlayerTokens.Warning, CircleShape),
+            val cx = (width * markFraction).coerceIn(abDotRadius, (width - abDotRadius).coerceAtLeast(abDotRadius))
+            drawCircle(
+                color = PlayerTokens.Warning,
+                radius = abDotRadius,
+                center = Offset(cx, centerY),
             )
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .offset(x = (maxWidth - thumbDiameter) * fraction.coerceIn(0f, 1f))
-                .size(thumbDiameter)
-                .background(PlayerText, CircleShape),
+        // 7. 游标微光晕与白色实心点
+        val haloRadius = thumbRadius + 5.dp.toPx() + 4.dp.toPx() * glowAlpha
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    PlayerAccent.copy(alpha = 0.30f + 0.28f * glowAlpha),
+                    Color.Transparent,
+                ),
+                center = Offset(thumbCenterX, centerY),
+                radius = haloRadius,
+            ),
+            radius = haloRadius,
+            center = Offset(thumbCenterX, centerY),
+        )
+        drawCircle(
+            color = PlayerText,
+            radius = thumbRadius,
+            center = Offset(thumbCenterX, centerY),
         )
     }
 }
@@ -914,14 +1046,21 @@ internal fun PlayerSeekGestureOverlay(
                     modifier = Modifier
                         .fillMaxWidth(fraction)
                         .height(PlayerTokens.SeekTrackHeight)
-                        .background(PlayerText, PlayerTokens.TrackShape),
+                        .background(
+                            if (preview.cancelled) PlayerTokens.Warning else PlayerAccent,
+                            PlayerTokens.TrackShape,
+                        ),
                 )
             }
             Spacer(Modifier.height(Spacing.xs))
             Text(
-                text = stringResource(R.string.player_seek_tick, mode, preview.tickSeconds),
+                text = if (preview.cancelled) {
+                    stringResource(R.string.player_seek_cancel_hint)
+                } else {
+                    stringResource(R.string.player_seek_tick, mode, preview.tickSeconds)
+                },
                 style = MaterialTheme.typography.labelSmall.tabular(),
-                color = PlayerTextSecondary,
+                color = if (preview.cancelled) PlayerTokens.Warning else PlayerTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -952,55 +1091,170 @@ internal fun PlayerFeedbackPill(message: String) {
     )
 }
 
-/** 图形化亮度/音量 HUD：图标 + 标签 + 细进度条 + 百分比，替代纯文字胶囊。 */
+/** 紧凑型黑曜石毛玻璃亮度/音量细光柱胶囊：图标 + 发光细轨 + 等宽百分比，不抢占画面焦点。 */
 @Composable
 internal fun PlayerMeterHud(
     icon: ImageVector,
     label: String,
     fraction: Float,
     modifier: Modifier = Modifier,
+    accent: Color = PlayerAccent,
 ) {
     val clamped = fraction.coerceIn(0f, 1f)
     val percentText = stringResource(R.string.player_percent_format, (clamped * 100f).roundToInt())
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        color = PlayerTokens.GlassScrim,
+        shape = PlayerTokens.PillShape,
+        border = BorderStroke(1.dp, PlayerTokens.LockBorder),
         modifier = modifier
             .width(PlayerTokens.MeterHudWidth)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .background(PlayerTokens.FeedbackScrim, PlayerTokens.HudShape)
-            .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$label $percentText"
+                liveRegion = LiveRegionMode.Polite
+            },
     ) {
-        Icon(icon, contentDescription = null, tint = PlayerText, modifier = Modifier.size(PlayerTokens.HudIcon))
-        Spacer(Modifier.width(Spacing.md))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = PlayerText,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = percentText,
-                    style = MaterialTheme.typography.labelMedium.tabular(),
-                    color = PlayerText,
-                )
-            }
-            Spacer(Modifier.height(Spacing.xs))
-            Box(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(PlayerTokens.HudIcon),
+            )
+            Canvas(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(PlayerTokens.MeterBarHeight)
-                    .background(PlayerTokens.TrackInactive, PlayerTokens.TrackShape),
+                    .weight(1f)
+                    .height(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(clamped)
-                        .height(PlayerTokens.MeterBarHeight)
-                        .background(PlayerAccent, PlayerTokens.TrackShape),
+                val trackH = PlayerTokens.MeterBarHeight.toPx()
+                val top = (size.height - trackH) / 2f
+                val corner = CornerRadius(trackH / 2f, trackH / 2f)
+                drawRoundRect(
+                    color = PlayerTokens.TrackInactive,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, trackH),
+                    cornerRadius = corner,
+                )
+                val fillW = (size.width * clamped).coerceIn(0f, size.width)
+                if (fillW > 0f) {
+                    drawRoundRect(
+                        color = accent.copy(alpha = 0.28f),
+                        topLeft = Offset(0f, top - 2.dp.toPx()),
+                        size = Size(fillW.coerceAtLeast(trackH), trackH + 4.dp.toPx()),
+                        cornerRadius = CornerRadius(trackH, trackH),
+                    )
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset(0f, top),
+                        size = Size(fillW.coerceAtLeast(trackH), trackH),
+                        cornerRadius = corner,
+                    )
+                }
+            }
+            Text(
+                text = percentText,
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                color = PlayerText,
+            )
+        }
+    }
+}
+
+/**
+ * 双击快退/快进边缘径向微光波纹：贴左/右侧边柔和扩散，绝不遮挡画面中央人脸。
+ * 随 [revision] 每次连击重播 280ms 光波，并展示 3 枚依次渐亮推进箭头与累计秒数。
+ */
+@Composable
+internal fun DoubleTapRippleOverlay(
+    rewind: Boolean,
+    accumulatedSeconds: Int,
+    revision: Int,
+    modifier: Modifier = Modifier,
+) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(revision) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
+    }
+    val deltaText = stringResource(
+        R.string.player_seek_delta_format,
+        if (rewind) "−" else "+",
+        accumulatedSeconds.toString(),
+    )
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .align(if (rewind) Alignment.CenterStart else Alignment.CenterEnd)
+                .fillMaxHeight()
+                .fillMaxWidth(0.38f),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val p = progress.value
+                val edgeX = if (rewind) 0f else size.width
+                val centerY = size.height / 2f
+                val maxRadius = size.width * 1.18f
+                val baseAlpha = 0.22f * (1f - 0.35f * p)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            PlayerText.copy(alpha = baseAlpha),
+                            PlayerAccent.copy(alpha = baseAlpha * 0.55f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(edgeX, centerY),
+                        radius = maxRadius.coerceAtLeast(1f),
+                    ),
+                    radius = maxRadius,
+                    center = Offset(edgeX, centerY),
+                )
+                val pulseRadius = maxRadius * (0.28f + 0.72f * p)
+                val pulseAlpha = 0.26f * (1f - p)
+                if (pulseAlpha > 0.01f && pulseRadius > 1f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                PlayerText.copy(alpha = pulseAlpha),
+                                Color.Transparent,
+                            ),
+                            center = Offset(edgeX, centerY),
+                            radius = pulseRadius,
+                        ),
+                        radius = pulseRadius,
+                        center = Offset(edgeX, centerY),
+                    )
+                }
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((-6).dp),
+                ) {
+                    val chevron = if (rewind) Icons.Filled.ChevronLeft else Icons.Filled.ChevronRight
+                    for (idx in 0..2) {
+                        val order = if (rewind) 2 - idx else idx
+                        val phase = ((progress.value * 1.6f) - order * 0.22f).coerceIn(0f, 1f)
+                        val iconAlpha = 0.32f + 0.68f * phase
+                        Icon(
+                            imageVector = chevron,
+                            contentDescription = null,
+                            tint = PlayerText,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .alpha(iconAlpha),
+                        )
+                    }
+                }
+                Text(
+                    text = deltaText,
+                    style = MaterialTheme.typography.titleMedium.tabular().copy(shadow = PlayerTokens.TextShadow),
+                    color = PlayerText,
                 )
             }
         }

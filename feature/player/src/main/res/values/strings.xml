@@ -54,7 +54,9 @@
     <string name="player_speed_current">已选 %1$s</string>
     <string name="player_speed_approximate">≈%1$s</string>
     <string name="player_speed_preview">正在试播，松开选定</string>
+    <string name="player_speed_preview_hud">试播 %1$s · 松手选定</string>
     <string name="player_speed_close">关闭播放速度</string>
+    <string name="player_panel_back">返回更多</string>
 
     <!-- 音轨面板 -->
     <string name="player_audio_sheet_title">音轨</string>
@@ -131,6 +133,13 @@
     <string name="player_decoder_mode">解码模式</string>
     <string name="player_video_tools">画面与色彩</string>
     <string name="player_video_tools_adjusted">已调整</string>
+    <string name="player_night_mode">夜间护眼</string>
+    <string name="player_night_mode_desc">柔化画面亮度与字幕白度，关闭后恢复原设置</string>
+    <string name="player_night_mode_on">已开启夜间护眼</string>
+    <string name="player_night_mode_off">已关闭夜间护眼</string>
+    <string name="player_quick_aspect">画面比例</string>
+    <string name="player_quick_screenshot">截图</string>
+    <string name="player_quick_ab_loop">A-B 循环</string>
     <string name="player_ab_loop">A-B 区间循环</string>
     <string name="player_screenshot">视频截图</string>
     <string name="player_screenshot_saved">已保存截图</string>

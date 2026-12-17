@@ -2,6 +2,7 @@ package com.privateplayer.feature.player
 
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /** 慢滑基准：每 8dp 约 1 秒，保证小范围微调。 */
 private const val SLOW_DP_PER_SECOND = 8f
@@ -21,6 +22,8 @@ internal data class SeekGesturePreview(
     val tickSeconds: Int,
     /** 手势足够快，已进入放大档位。 */
     val accelerated: Boolean,
+    /** 手指上滑超过取消阈值，松手将放弃本次跳转。 */
+    val cancelled: Boolean = false,
 )
 
 /**
@@ -65,4 +68,68 @@ internal fun calculateSeekGesture(
         tickSeconds = tickSeconds,
         accelerated = steps > 0,
     )
+}
+
+/** 上滑取消阈值：与底部进度条上滑取消距离保持一致（dp）。 */
+private const val SEEK_CANCEL_UPWARD_DP = 44f
+
+/** 慢划瞬时速度上限（dp/ms）：不超过该速度时保持 1× 精细微调。 */
+private const val FINE_SEEK_MAX_VELOCITY_DP_PER_MS = 0.20f
+
+/** 快划时瞬时速度每增加 0.1dp/ms，倍率连续增加 1 倍。 */
+private const val VELOCITY_TO_MULTIPLIER = 10f
+private const val FINE_SEEK_MULTIPLIER = 1f
+private const val MAX_SEEK_MULTIPLIER = 12f
+private const val FAST_SEEK_TICK_THRESHOLD = 4f
+private const val ACCELERATED_SEEK_THRESHOLD = 2f
+private const val MIN_FRAME_INTERVAL_MS = 8L
+
+/**
+ * 横向进度手势的瞬时增量跟踪器。
+ *
+ * 每帧只累加本帧位移对应的时间增量，倍率按本帧瞬时速度连续变化，
+ * 不记录历史峰值：慢下来立即回到 1×（每 8dp 约 1 秒）精细微调，
+ * 也不会出现按速度分档造成的跳档断崖。
+ */
+internal class IncrementalSeekTracker(
+    originMs: Long,
+    private val durationMs: Long,
+) {
+    private val originMs: Long = if (durationMs > 0L) originMs.coerceIn(0L, durationMs) else 0L
+    private var accumulatedMs: Double = 0.0
+    private var lastDxDp: Float = 0f
+    private var lastElapsedMs: Long = 0L
+
+    fun update(dxDp: Float, dyDp: Float, elapsedMs: Long): SeekGesturePreview? {
+        if (durationMs <= 0L || !dxDp.isFinite() || !dyDp.isFinite() || elapsedMs < 0L) return null
+
+        val stepDx = dxDp - lastDxDp
+        val stepDt = (elapsedMs - lastElapsedMs).coerceAtLeast(MIN_FRAME_INTERVAL_MS)
+        lastDxDp = dxDp
+        lastElapsedMs = elapsedMs
+
+        val instantVelocity = abs(stepDx) / stepDt.toFloat()
+        val multiplier = if (instantVelocity <= FINE_SEEK_MAX_VELOCITY_DP_PER_MS) {
+            FINE_SEEK_MULTIPLIER
+        } else {
+            (FINE_SEEK_MULTIPLIER +
+                (instantVelocity - FINE_SEEK_MAX_VELOCITY_DP_PER_MS) * VELOCITY_TO_MULTIPLIER)
+                .coerceAtMost(MAX_SEEK_MULTIPLIER)
+        }
+        accumulatedMs += (stepDx * multiplier / SLOW_DP_PER_SECOND) * 1000.0
+
+        val tickSeconds = if (multiplier >= FAST_SEEK_TICK_THRESHOLD) 5 else 1
+        val tickMs = tickSeconds * 1_000L
+        val clampedTarget = (originMs + accumulatedMs).coerceIn(0.0, durationMs.toDouble())
+        val targetMs = ((clampedTarget / tickMs.toDouble()).roundToLong() * tickMs)
+            .coerceIn(0L, durationMs)
+        return SeekGesturePreview(
+            targetMs = targetMs,
+            deltaMs = targetMs - originMs,
+            durationMs = durationMs,
+            tickSeconds = tickSeconds,
+            accelerated = multiplier >= ACCELERATED_SEEK_THRESHOLD,
+            cancelled = dyDp < -SEEK_CANCEL_UPWARD_DP,
+        )
+    }
 }

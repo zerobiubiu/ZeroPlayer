@@ -4,9 +4,13 @@ import android.content.Context
 import android.view.Surface
 import com.privateplayer.core.common.di.ApplicationScope
 import com.privateplayer.core.common.di.IoDispatcher
+import com.privateplayer.core.playback.MediaChapter
 import com.privateplayer.core.playback.PlaybackEngine
 import com.privateplayer.core.playback.PlaybackEngineProvider
+import com.privateplayer.core.playback.VideoColorAdjustment
+import com.privateplayer.core.playback.VideoTransform
 import com.privateplayer.core.playback.session.SessionMedia
+import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.OperationOutcome
 import com.privateplayer.domain.model.SubtitleBackground
 import com.privateplayer.domain.model.SubtitleFont
@@ -512,6 +516,18 @@ class PlaybackCoordinator @Inject constructor(
         active?.session?.previewSubtitleStyle(preferences)
     }
     fun resetSubtitleAppearance() = writeSubtitle { settingsRepository.resetSubtitleAppearance() }
+    fun setSubtitleOutlineWidth(width: Int) {
+        val bounded = width.coerceIn(
+            PlaybackSession.MIN_SUBTITLE_OUTLINE_WIDTH,
+            PlaybackSession.MAX_SUBTITLE_OUTLINE_WIDTH,
+        )
+        active?.session?.setSubtitleOutlineWidth(bounded)
+        writeSubtitle { settingsRepository.setSubtitleOutlineWidth(bounded) }
+    }
+    fun setSubtitleShadowEnabled(enabled: Boolean) {
+        active?.session?.setSubtitleShadowEnabled(enabled)
+        writeSubtitle { settingsRepository.setSubtitleShadowEnabled(enabled) }
+    }
     fun setSleepTimer(option: SleepTimerOption, onExpired: (() -> Unit)? = null) {
         active?.session?.setSleepTimer(option, onExpired)
     }
@@ -525,6 +541,25 @@ class PlaybackCoordinator @Inject constructor(
         writeSubtitle { settingsRepository.setSubtitleBackground(background) }
     fun setSubtitleVerticalOffset(percent: Int) = writeSubtitle { settingsRepository.setSubtitleVerticalOffset(percent) }
     fun setSubtitleOverrideAss(enabled: Boolean) = writeSubtitle { settingsRepository.setSubtitleOverrideAss(enabled) }
+    fun setHardwareDecoderMode(mode: HardwareDecoderMode) {
+        active?.session?.applyHardwareDecoderMode(mode)
+        applicationScope.launch(ioDispatcher) {
+            try {
+                settingsRepository.setHardwareDecoderMode(mode)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                launch(Dispatchers.Main.immediate) {
+                    reportError(
+                        context.getString(
+                            R.string.player_error_save_playback_settings,
+                            error.message ?: context.getString(R.string.player_unknown_error),
+                        ),
+                    )
+                }
+            }
+        }
+    }
     fun toggleControls() { active?.session?.toggleControls() }
     fun setControlsVisible(visible: Boolean) { active?.session?.setControlsVisible(visible) }
     fun toggleLock() { active?.session?.toggleLock() }
@@ -537,6 +572,27 @@ class PlaybackCoordinator @Inject constructor(
     fun playQueueItem(index: Int) { active?.session?.playQueueItem(index) }
     fun beginTemporarySpeed(speed: Float) { active?.session?.beginTemporarySpeed(speed) }
     fun endTemporarySpeed() { active?.session?.endTemporarySpeed() }
+    fun adjustAudioDelay(deltaMs: Long) { active?.session?.adjustAudioDelay(deltaMs) }
+    fun resetAudioDelay() { active?.session?.resetAudioDelay() }
+    fun setSoftwareVolume(volume: Float) { active?.session?.setSoftwareVolume(volume) }
+    fun selectSecondarySubtitleTrack(trackId: String?) { active?.session?.selectSecondarySubtitleTrack(trackId) }
+    fun updateVideoTransform(transform: VideoTransform) { active?.session?.updateVideoTransform(transform) }
+    fun rotateVideo90() { active?.session?.rotateVideo90() }
+    fun toggleVideoMirror() { active?.session?.toggleVideoMirror() }
+    fun resetVideoTransform() { active?.session?.resetVideoTransform() }
+    fun updateVideoColor(adjustment: VideoColorAdjustment) { active?.session?.updateVideoColor(adjustment) }
+    fun resetVideoColor() { active?.session?.resetVideoColor() }
+    fun setNightMode(enabled: Boolean) { active?.session?.setNightMode(enabled) }
+    fun setDeinterlace(enabled: Boolean) { active?.session?.setDeinterlace(enabled) }
+    fun setAbLoopPointA() { active?.session?.setAbLoopPointA() }
+    fun setAbLoopPointB() { active?.session?.setAbLoopPointB() }
+    fun clearAbLoop() { active?.session?.clearAbLoop() }
+    fun stepFrame(forward: Boolean) { active?.session?.stepFrame(forward) }
+    fun refreshDiagnostics() { active?.session?.refreshDiagnostics() }
+    fun captureScreenshot(onResult: (Result<String>) -> Unit) {
+        active?.session?.captureScreenshot(onResult)
+    }
+    fun jumpToChapter(chapter: MediaChapter) { active?.session?.jumpToChapter(chapter) }
     fun consumeError() {
         active?.session?.consumeError() ?: state.update { it.copy(error = null) }
     }

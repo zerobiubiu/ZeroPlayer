@@ -18,8 +18,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -27,6 +30,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +45,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,7 +64,6 @@ import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Repeat
@@ -70,6 +75,7 @@ import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +83,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -91,24 +96,29 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -120,8 +130,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatDuration
-import com.privateplayer.core.design.components.ActionSheet
-import com.privateplayer.core.design.components.ImmersiveSheetWindowEffect
 import com.privateplayer.core.design.components.SheetAction
 import com.privateplayer.core.design.components.SheetActionKind
 import com.privateplayer.core.design.theme.PrivatePlayerTheme
@@ -137,13 +145,23 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-private enum class DragMode { SEEK, VOLUME, BRIGHTNESS, IGNORED }
+private enum class DragMode { SEEK, VOLUME, BRIGHTNESS, PAN, IGNORED }
 
 private data class MeterFeedback(
     val icon: ImageVector,
     val label: String,
     val fraction: Float,
+    val accent: Color,
 )
+
+private data class DoubleTapRippleState(
+    val rewind: Boolean,
+    val accumulatedSeconds: Int,
+    val revision: Int,
+)
+
+private const val NIGHT_MODE_BRIGHTNESS_CAP = 0.35f
+private const val PAN_ZOOM_THRESHOLD = 0.02f
 
 /** 沉浸式播放器页面：外层固定暗色主题域，避免浅色应用主题下弹层眩光。 */
 @Composable
@@ -173,29 +191,36 @@ private fun PlayerScreenContent(
     // 手势反馈文案在组合期解析模板，回调中只做格式化，配置变化后仍取最新资源。
     val volumeLabel = stringResource(R.string.player_gesture_volume_label)
     val brightnessLabel = stringResource(R.string.player_gesture_brightness_label)
-    val autoBrightnessLabel = stringResource(R.string.player_auto_brightness)
     val loadingDescription = stringResource(R.string.player_loading)
     val unlockLayerLabel = stringResource(R.string.player_unlock_layer_label)
     val seekDeltaFormat = stringResource(R.string.player_seek_delta_format)
     val pickerUnavailableText = stringResource(R.string.player_subtitle_picker_unavailable)
     val sleepPausedText = stringResource(R.string.player_sleep_paused_hint)
-    val aspectLabels = VideoAspect.entries.associateWith { stringResource(it.labelRes) }
+    val aspectEntries = VideoAspect.entries.map { it to stringResource(it.labelRes) }
+    val aspectLabels = remember(aspectEntries) { aspectEntries.toMap() }
     val screenshotSavedText = stringResource(R.string.player_screenshot_saved)
     val screenshotFailedFormat = stringResource(R.string.player_screenshot_failed)
     val screenshotUnknownErrorText = stringResource(R.string.player_unknown_error)
     val percentFeedbackFormat = stringResource(R.string.player_percent_format)
+    val nightModeOnText = stringResource(R.string.player_night_mode_on)
+    val nightModeOffText = stringResource(R.string.player_night_mode_off)
+    val density = LocalDensity.current.density
 
     var brightness by remember { mutableFloatStateOf(readBrightness(activity)) }
+    var brightnessBeforeNightMode by remember { mutableStateOf<Float?>(null) }
     var volume by remember { mutableIntStateOf(audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0) }
     var maxVolume by remember { mutableIntStateOf((audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 1).coerceAtLeast(1)) }
 
     var dragMode by remember { mutableStateOf<DragMode?>(null) }
     var baseBrightness by remember { mutableFloatStateOf(brightness) }
     var dragOnLeftHalf by remember { mutableStateOf(false) }
+    var dragContainerSize by remember { mutableStateOf(IntSize.Zero) }
+    var lastPanDxDp by remember { mutableFloatStateOf(0f) }
+    var lastPanDyDp by remember { mutableFloatStateOf(0f) }
     var baseVolume by remember { mutableIntStateOf(volume) }
     var baseSeekMs by remember { mutableLongStateOf(0L) }
     var baseSeekMediaId by remember { mutableLongStateOf(0L) }
-    var seekPeakVelocity by remember { mutableFloatStateOf(0f) }
+    var seekTracker by remember { mutableStateOf<IncrementalSeekTracker?>(null) }
     var seekPreview by remember { mutableStateOf<SeekGesturePreview?>(null) }
     var seekActive by remember { mutableStateOf(false) }
     var lastSeekHapticTarget by remember { mutableStateOf<Long?>(null) }
@@ -204,15 +229,39 @@ private fun PlayerScreenContent(
     var gestureMessageRevision by remember { mutableIntStateOf(0) }
     var meterFeedback by remember { mutableStateOf<MeterFeedback?>(null) }
     var meterFeedbackRevision by remember { mutableIntStateOf(0) }
+    var doubleTapRipple by remember { mutableStateOf<DoubleTapRippleState?>(null) }
     fun showFeedback(text: String) {
         gestureMessage = text
         gestureMessageRevision++
         meterFeedback = null
+        doubleTapRipple = null
     }
-    fun showMeter(icon: ImageVector, label: String, fraction: Float) {
-        meterFeedback = MeterFeedback(icon, label, fraction)
+    fun showMeter(icon: ImageVector, label: String, fraction: Float, accent: Color) {
+        meterFeedback = MeterFeedback(icon, label, fraction, accent)
         meterFeedbackRevision++
         gestureMessage = null
+        doubleTapRipple = null
+    }
+    fun toggleNightMode(enabled: Boolean) {
+        viewModel.setNightMode(enabled)
+        if (enabled) {
+            if (brightness > NIGHT_MODE_BRIGHTNESS_CAP) {
+                brightnessBeforeNightMode = brightness
+                brightness = NIGHT_MODE_BRIGHTNESS_CAP
+                applyBrightness(activity, NIGHT_MODE_BRIGHTNESS_CAP)
+            } else {
+                brightnessBeforeNightMode = null
+            }
+            showFeedback(nightModeOnText)
+        } else {
+            val saved = brightnessBeforeNightMode
+            brightnessBeforeNightMode = null
+            if (saved != null) {
+                brightness = saved
+                applyBrightness(activity, saved)
+            }
+            showFeedback(nightModeOffText)
+        }
     }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var editingSubtitleAppearance by remember { mutableStateOf(false) }
@@ -228,6 +277,24 @@ private fun PlayerScreenContent(
     var showAbLoopSheet by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
     var sliderScrubbing by remember { mutableStateOf(false) }
+    val currentSliderScrubbing = rememberUpdatedState(sliderScrubbing)
+    var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    val framePreviewer = remember(state.mediaFilePath) {
+        state.mediaFilePath?.takeIf { it.isNotBlank() }?.let(::VideoFramePreviewer)
+    }
+    DisposableEffect(framePreviewer) {
+        onDispose {
+            framePreviewer?.close()
+            previewFrame = null
+        }
+    }
+    DisposableEffect(viewModel) {
+        onDispose {
+            if (currentState.value.nightModeEnabled) {
+                viewModel.setNightMode(false)
+            }
+        }
+    }
     var interactionRevision by remember { mutableIntStateOf(0) }
     var previousOverlayOpen by remember { mutableStateOf(false) }
     var lockedHintVisible by remember { mutableStateOf(true) }
@@ -251,7 +318,8 @@ private fun PlayerScreenContent(
     val controlsVisible = state.controlsVisible && !state.locked && !inPip
     val topBarVisible = controlsVisible && !editingSubtitleAppearance && !editingSubtitleDelay
     val speedMediaId = state.mediaId
-    val speedControl = remember(viewModel, view, speedMediaId, controlsVisible) {
+    // 不把 controlsVisible 放进 key，避免每次点屏显隐控制栏都重建倍速状态机与手势协程。
+    val speedControl = remember(viewModel, view, speedMediaId) {
         PlayerSpeedControlState(
             beginPreview = { viewModel.beginSpeedPreview(surfaceOwner, speedMediaId) },
             hapticsEnabled = { viewModel.uiState.value.gesturePrefs.hapticsEnabled },
@@ -419,7 +487,12 @@ private fun PlayerScreenContent(
                     audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
                     maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                     volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVolume)
-                    showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, volume.toFloat() / maxVolume)
+                    showMeter(
+                        Icons.AutoMirrored.Outlined.VolumeUp,
+                        volumeLabel,
+                        volume.toFloat() / maxVolume,
+                        PlayerTokens.Accent,
+                    )
                     if (!seekActive) seekPreview = null
                 }
                 true
@@ -454,6 +527,13 @@ private fun PlayerScreenContent(
         if (meterFeedback != null) {
             delay(1200)
             meterFeedback = null
+        }
+    }
+
+    LaunchedEffect(doubleTapRipple?.revision) {
+        if (doubleTapRipple != null) {
+            delay(680)
+            doubleTapRipple = null
         }
     }
 
@@ -528,7 +608,7 @@ private fun PlayerScreenContent(
         val next = (manager.getStreamVolume(AudioManager.STREAM_MUSIC) + delta).coerceIn(0, max)
         manager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
         volume = next
-        showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, next.toFloat() / max)
+        showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, next.toFloat() / max, PlayerTokens.Accent)
     }
 
     fun toggleMute() {
@@ -544,7 +624,7 @@ private fun PlayerScreenContent(
         }
         manager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
         volume = next
-        showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, next.toFloat() / max)
+        showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, next.toFloat() / max, PlayerTokens.Accent)
     }
 
     val handleGesture: (PlayerGesture) -> Unit = { gesture ->
@@ -564,7 +644,13 @@ private fun PlayerScreenContent(
                             )
                             viewModel.seekBy((if (rewind) -seconds else seconds) * 1_000L)
                             seekPreview = null
-                            showFeedback(seekDeltaFormat.format(if (rewind) "−" else "+", accumulatedSeconds.toString()))
+                            gestureMessage = null
+                            meterFeedback = null
+                            doubleTapRipple = DoubleTapRippleState(
+                                rewind = rewind,
+                                accumulatedSeconds = accumulatedSeconds,
+                                revision = (doubleTapRipple?.revision ?: 0) + 1,
+                            )
                         }
                     }
 
@@ -575,12 +661,18 @@ private fun PlayerScreenContent(
                         volume = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: volume).coerceIn(0, maxVolume)
                         baseVolume = volume
                         dragOnLeftHalf = gesture.position.x < gesture.size.width / 2f
+                        dragContainerSize = IntSize(
+                            gesture.size.width.roundToInt().coerceAtLeast(1),
+                            gesture.size.height.roundToInt().coerceAtLeast(1),
+                        )
+                        lastPanDxDp = 0f
+                        lastPanDyDp = 0f
                         baseSeekMs = viewModel.currentPositionMs()
                         baseSeekMediaId = state.mediaId
                         seekTapAccumulator.reset()
                         seekPreview = null
                         seekActive = false
-                        seekPeakVelocity = 0f
+                        seekTracker = IncrementalSeekTracker(baseSeekMs, state.playback.durationMs)
                         lastSeekHapticTarget = null
                         lastSeekHapticAt = 0L
                     }
@@ -589,6 +681,8 @@ private fun PlayerScreenContent(
                         val mode = dragMode ?: run {
                             val horizontal = abs(gesture.dxDp) > abs(gesture.dyDp)
                             when {
+                                // 双指放大态下单指滑动直接平移画面，不误触进退或亮/音量。
+                                !state.locked && state.videoTransform.zoom > PAN_ZOOM_THRESHOLD -> DragMode.PAN
                                 horizontal && state.gesturePrefs.seekGestureEnabled &&
                                     !state.locked && state.playback.durationMs > 0L -> DragMode.SEEK
                                 !horizontal && dragOnLeftHalf && state.gesturePrefs.brightnessGestureEnabled -> DragMode.BRIGHTNESS
@@ -598,28 +692,39 @@ private fun PlayerScreenContent(
                         }.also { dragMode = it }
 
                         when (mode) {
+                            DragMode.PAN -> {
+                                val deltaXPx = (gesture.dxDp - lastPanDxDp) * density
+                                val deltaYPx = (gesture.dyDp - lastPanDyDp) * density
+                                lastPanDxDp = gesture.dxDp
+                                lastPanDyDp = gesture.dyDp
+                                val next = applyPinchToTransform(
+                                    current = currentState.value.videoTransform,
+                                    zoomFactor = 1f,
+                                    panDelta = Offset(deltaXPx, deltaYPx),
+                                    containerSize = dragContainerSize,
+                                )
+                                viewModel.updateVideoTransform(next)
+                            }
+
                             DragMode.SEEK -> {
                                 if (!state.locked && state.gesturePrefs.seekGestureEnabled &&
                                     state.playback.durationMs > 0L && state.mediaId == baseSeekMediaId
                                 ) {
-                                    val velocity = if (gesture.elapsedMs > 0L) {
-                                        abs(gesture.dxDp) / gesture.elapsedMs
-                                    } else {
-                                        0f
-                                    }
-                                    if (velocity > seekPeakVelocity) seekPeakVelocity = velocity
-                                    val preview = calculateSeekGesture(
-                                        positionMs = baseSeekMs,
-                                        durationMs = state.playback.durationMs,
+                                    val tracker = seekTracker ?: IncrementalSeekTracker(baseSeekMs, state.playback.durationMs)
+                                        .also { seekTracker = it }
+                                    val preview = tracker.update(
                                         dxDp = gesture.dxDp,
-                                        peakVelocityDpPerMs = seekPeakVelocity,
+                                        dyDp = gesture.dyDp,
+                                        elapsedMs = gesture.elapsedMs,
                                     )
                                     if (preview != null) {
                                         seekPreview = preview
                                         seekActive = true
                                         gestureMessage = null
+                                        doubleTapRipple = null
                                         val now = SystemClock.uptimeMillis()
                                         if (state.gesturePrefs.hapticsEnabled &&
+                                            !preview.cancelled &&
                                             lastSeekHapticTarget != preview.targetMs &&
                                             (lastSeekHapticTarget == null || now - lastSeekHapticAt >= 70L)
                                         ) {
@@ -631,27 +736,36 @@ private fun PlayerScreenContent(
                                 } else {
                                     seekPreview = null
                                     seekActive = false
+                                    seekTracker = null
                                     dragMode = DragMode.IGNORED
                                 }
                             }
 
                             DragMode.BRIGHTNESS -> {
-                                val next = (baseBrightness - gesture.dyFraction).coerceIn(0f, 1f)
-                                brightness = next
-                                if (next <= 0f) {
-                                    applyBrightness(activity, WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
-                                    showFeedback(autoBrightnessLabel)
-                                } else {
+                                // 亮度最低锁定在 0.01f，避免暗室滑到底突然切回系统自动亮度造成刺眼突亮。
+                                val next = (baseBrightness - gesture.dyFraction).coerceIn(0.01f, 1f)
+                                if (abs(next - brightness) >= 0.005f || meterFeedback == null) {
+                                    brightness = next
+                                    // 夜间模式下若用户手调亮度，尊重当前手调，不再记录旧值复原。
+                                    if (currentState.value.nightModeEnabled) brightnessBeforeNightMode = null
                                     applyBrightness(activity, next)
-                                    showMeter(Icons.Outlined.Brightness6, brightnessLabel, next)
+                                    showMeter(Icons.Outlined.Brightness6, brightnessLabel, next, PlayerTokens.Warning)
                                 }
                             }
 
                             DragMode.VOLUME -> {
-                                volume = (baseVolume - gesture.dyFraction * maxVolume * 1.5f).roundToInt()
+                                val nextVolume = (baseVolume - gesture.dyFraction * maxVolume * 1.5f).roundToInt()
                                     .coerceIn(0, maxVolume)
-                                audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
-                                showMeter(Icons.AutoMirrored.Outlined.VolumeUp, volumeLabel, volume.toFloat() / maxVolume)
+                                if (nextVolume != volume || meterFeedback == null) {
+                                    volume = nextVolume
+                                    audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, nextVolume, 0)
+                                    showMeter(
+                                        Icons.AutoMirrored.Outlined.VolumeUp,
+                                        volumeLabel,
+                                        nextVolume.toFloat() / maxVolume,
+                                        PlayerTokens.Accent,
+                                    )
+                                }
                             }
                             DragMode.IGNORED -> Unit
                         }
@@ -660,7 +774,8 @@ private fun PlayerScreenContent(
                     PlayerGesture.DragEnd -> {
                         val preview = seekPreview
                         val duration = state.playback.durationMs
-                        if (dragMode == DragMode.SEEK && preview != null && preview.deltaMs != 0L &&
+                        if (dragMode == DragMode.SEEK && preview != null && !preview.cancelled &&
+                            preview.deltaMs != 0L &&
                             !state.locked && state.gesturePrefs.seekGestureEnabled &&
                             state.mediaId == baseSeekMediaId && duration > 0L
                         ) {
@@ -670,17 +785,22 @@ private fun PlayerScreenContent(
                             seekPreview = null
                         }
                         seekActive = false
+                        seekTracker = null
                         dragMode = null
                     }
 
                     PlayerGesture.DragCancel -> {
                         seekPreview = null
                         seekActive = false
+                        seekTracker = null
                         dragMode = null
                     }
 
                     PlayerGesture.LongPressStart -> {
                         if (state.gesturePrefs.longPressSpeedEnabled) {
+                            if (state.gesturePrefs.hapticsEnabled) {
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            }
                             viewModel.beginTemporarySpeed(state.playbackPrefs.longPressSpeed)
                         }
                     }
@@ -802,6 +922,7 @@ private fun PlayerScreenContent(
                 .playerGestures(
                     enabled = !state.locked && !speedControl.active,
                     longPressEnabled = state.gesturePrefs.longPressSpeedEnabled,
+                    controlsVisible = controlsVisible,
                 ) { gesture ->
                     handleGesture(gesture)
                 },
@@ -821,21 +942,40 @@ private fun PlayerScreenContent(
                 }
             }
         }
+        val ripple = doubleTapRipple
+        AnimatedVisibility(
+            visible = ripple != null && state.error == null && !speedControl.expanded && !inPip,
+            enter = fadeIn(tween(110)),
+            exit = fadeOut(tween(180)),
+        ) {
+            if (ripple != null) {
+                DoubleTapRippleOverlay(
+                    rewind = ripple.rewind,
+                    accumulatedSeconds = ripple.accumulatedSeconds,
+                    revision = ripple.revision,
+                )
+            }
+        }
         val preview = seekPreview
         val message = gestureMessage
         val meter = meterFeedback
         val showReplay = state.playback.status == PlaybackStatus.ENDED && state.controlsVisible && !state.locked
-        if (state.error == null && state.surfaceHoldSpeed == null && !speedControl.expanded &&
+        val showFeedbackLayer = state.error == null && state.surfaceHoldSpeed == null && !speedControl.expanded &&
             (preview != null || meter != null || message != null || showReplay)
+        AnimatedVisibility(
+            visible = showFeedbackLayer,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(120)),
         ) {
             PlayerFeedbackLayer {
                 when {
                     preview != null -> PlayerSeekGestureOverlay(preview)
-                    meter != null -> PlayerMeterHud(meter.icon, meter.label, meter.fraction)
+                    meter != null -> PlayerMeterHud(meter.icon, meter.label, meter.fraction, accent = meter.accent)
                     message != null -> PlayerFeedbackPill(message)
                     else -> Surface(
                         color = PlayerTokens.ReplayScrim,
                         shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, PlayerTokens.LockBorder),
                         onClick = viewModel::playPause,
                         modifier = Modifier.defaultMinSize(
                             minWidth = PlayerTokens.MinTouchTarget,
@@ -853,11 +993,15 @@ private fun PlayerScreenContent(
             }
         }
 
-        // 控件层独立：顶部、底部与浮层按钮优先接收触摸。
-        // 扇面上方不露出被截断的片名或时间；只停绘，按钮布局与 DOWN 已建立的指针链仍在。
-        Box(modifier = Modifier.fillMaxSize().drawWithContent { if (!speedControl.expanded) drawContent() }) {
+        // 控件层独立：顶部、底部与浮层按钮优先接收触摸；扇面展开时柔和淡隐，避免与扇面叠字同时保留已建立的指针链。
+        val chromeAlpha by animateFloatAsState(
+            targetValue = if (speedControl.expanded) 0f else 1f,
+            animationSpec = tween(130),
+            label = "playerChromeAlpha",
+        )
+        Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = chromeAlpha }) {
             Column(modifier = Modifier.fillMaxSize()) {
-                AnimatedVisibility(visible = topBarVisible, enter = fadeIn(), exit = fadeOut()) {
+                AnimatedVisibility(visible = topBarVisible, enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) {
                     PlayerTopBar(
                         title = state.title,
                         onBack = { interactionRevision++; closePlayer() },
@@ -866,6 +1010,7 @@ private fun PlayerScreenContent(
                         onOpenMore = { interactionRevision++; showMoreSheet = true },
                         onEnterPip = if (pipSupported) ({ interactionRevision++; enterPip(); Unit }) else null,
                         hasNonDefaultState = state.sleepTimer != SleepTimerState.Off ||
+                            state.nightModeEnabled ||
                             state.playback.aspect != state.playbackPrefs.defaultAspect ||
                             !state.videoTransform.isDefault ||
                             !state.videoColor.isDefault ||
@@ -876,7 +1021,11 @@ private fun PlayerScreenContent(
                         hasSubtitleState = state.subtitleDelayMs != 0L,
                     )
                 }
-                if (!state.videoTransform.isDefault && controlsVisible && !state.locked && !inPip) {
+                AnimatedVisibility(
+                    visible = !state.videoTransform.isDefault && controlsVisible && !state.locked && !inPip,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(120)),
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -890,6 +1039,7 @@ private fun PlayerScreenContent(
                             },
                             shape = PlayerTokens.PillShape,
                             color = PlayerTokens.LockScrim,
+                            border = BorderStroke(1.dp, PlayerTokens.LockBorder),
                             contentColor = PlayerTokens.Text,
                             modifier = Modifier.heightIn(min = PlayerTokens.MinTouchTarget),
                         ) {
@@ -909,7 +1059,7 @@ private fun PlayerScreenContent(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                AnimatedVisibility(visible = controlsVisible, enter = fadeIn(), exit = fadeOut()) {
+                AnimatedVisibility(visible = controlsVisible, enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) {
                     PlayerBottomControlsHost(
                         progressFlow = viewModel.progressState,
                         status = state.playback.status,
@@ -921,7 +1071,10 @@ private fun PlayerScreenContent(
                         },
                         onScrubbingChanged = {
                             sliderScrubbing = it
-                            if (!it) interactionRevision++
+                            if (!it) {
+                                previewFrame = null
+                                interactionRevision++
+                            }
                         },
                         onSeekBack = {
                             interactionRevision++
@@ -940,12 +1093,36 @@ private fun PlayerScreenContent(
                         onLock = { interactionRevision++; viewModel.toggleLock() },
                         chapters = state.chapters,
                         abLoop = state.abLoop,
+                        previewFrame = if (sliderScrubbing) previewFrame else null,
+                        onRequestPreviewFrame = if (framePreviewer != null) {
+                            { targetMs ->
+                                framePreviewer.requestFrame(targetMs) { _, frame ->
+                                    view.post {
+                                        if (currentSliderScrubbing.value) {
+                                            previewFrame = frame
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        onChapterSnapHaptic = {
+                            if (currentState.value.gesturePrefs.hapticsEnabled) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                        },
                     )
                 }
             }
         }
 
-        if (editingSubtitleAppearance) {
+        AnimatedVisibility(
+            visible = editingSubtitleAppearance,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
             PlayerSubtitleAppearancePanel(
                 preferences = state.subtitlePrefs,
                 actions = remember(viewModel) {
@@ -966,11 +1143,15 @@ private fun PlayerScreenContent(
                 onSwitchDelay = { editingSubtitleAppearance = false; editingSubtitleDelay = true },
                 onBack = { editingSubtitleAppearance = false; showSubtitleSheet = true },
                 onDone = { editingSubtitleAppearance = false },
-                modifier = Modifier.align(Alignment.TopCenter),
             )
         }
 
-        if (editingSubtitleDelay) {
+        AnimatedVisibility(
+            visible = editingSubtitleDelay,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
             PlayerSubtitleDelayPanel(
                 subtitleDelayMs = state.subtitleDelayMs,
                 delayStepMs = state.subtitlePrefs.delayStepMs,
@@ -979,7 +1160,6 @@ private fun PlayerScreenContent(
                 onSwitchAppearance = { editingSubtitleDelay = false; editingSubtitleAppearance = true },
                 onBack = { editingSubtitleDelay = false; showSubtitleSheet = true },
                 onDone = { editingSubtitleDelay = false },
-                modifier = Modifier.align(Alignment.TopCenter),
             )
         }
 
@@ -1018,21 +1198,27 @@ private fun PlayerScreenContent(
             },
         )
     }
-    }
 
     if (showAspectSheet) {
-        ActionSheet(
+        PlayerAdaptiveSheet(
             title = stringResource(R.string.player_aspect),
-            immersive = true,
-            actions = aspectSheetActions(
-                current = state.playback.aspect,
-                onPick = { aspect ->
-                    viewModel.setAspect(aspect)
-                    showAspectSheet = false
-                },
-            ),
             onDismiss = { showAspectSheet = false },
-        )
+            onBack = { showAspectSheet = false; showMoreSheet = true },
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.lg)) {
+                VideoAspect.entries.forEach { aspect ->
+                    SelectionRow(
+                        label = stringResource(aspect.labelRes),
+                        selected = aspect == state.playback.aspect,
+                        icon = Icons.Outlined.AspectRatio,
+                        onClick = {
+                            viewModel.setAspect(aspect)
+                            showAspectSheet = false
+                        },
+                    )
+                }
+            }
+        }
     }
 
     if (showAudioSheet) {
@@ -1048,68 +1234,140 @@ private fun PlayerScreenContent(
             onAdjustDelay = viewModel::adjustAudioDelay,
             onResetDelay = viewModel::resetAudioDelay,
             onVolumeChange = viewModel::setSoftwareVolume,
+            onBack = { showAudioSheet = false; showMoreSheet = true },
             onDismiss = { showAudioSheet = false },
         )
     }
 
     if (showMoreSheet) {
-        ActionSheet(
-            title = stringResource(R.string.player_more),
-            immersive = true,
-            actions = moreSheetActions(
-                state = state,
-                onLock = {
-                    viewModel.toggleLock()
-                    showMoreSheet = false
-                },
-                onOpenAudio = {
-                    showMoreSheet = false
-                    showAudioSheet = true
-                },
-                onOpenAspect = {
-                    showMoreSheet = false
-                    showAspectSheet = true
-                },
-                onOpenSleepTimer = {
-                    showMoreSheet = false
-                    showSleepSheet = true
-                },
-                onOpenChapters = {
-                    showMoreSheet = false
-                    showChapterSheet = true
-                },
-                onOpenDecoder = {
-                    showMoreSheet = false
-                    showDecoderSheet = true
-                },
-                onOpenVideoTools = {
-                    showMoreSheet = false
-                    showVideoToolsSheet = true
-                },
-                onOpenAbLoop = {
-                    showMoreSheet = false
-                    showAbLoopSheet = true
-                },
-                onScreenshot = {
-                    showMoreSheet = false
-                    viewModel.captureScreenshot { result ->
-                        result.fold(
-                            onSuccess = { _ -> showFeedback(screenshotSavedText) },
-                            onFailure = { error ->
-                                val reason = error.message?.takeIf { it.isNotBlank() } ?: screenshotUnknownErrorText
-                                showFeedback(screenshotFailedFormat.format(reason))
-                            },
-                        )
-                    }
-                },
-                onOpenStats = {
-                    showMoreSheet = false
-                    viewModel.refreshDiagnostics()
-                    showStatsSheet = true
-                },
-            ),
-            onDismiss = { showMoreSheet = false },
+        val liveSleepTimer by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+        val moreState = remember(state, liveSleepTimer) { state.copy(sleepTimer = liveSleepTimer) }
+        val screenshotAction = {
+            showMoreSheet = false
+            viewModel.captureScreenshot { result ->
+                result.fold(
+                    onSuccess = { _ -> showFeedback(screenshotSavedText) },
+                    onFailure = { error ->
+                        val reason = error.message?.takeIf { it.isNotBlank() } ?: screenshotUnknownErrorText
+                        showFeedback(screenshotFailedFormat.format(reason))
+                    },
+                )
+            }
+        }
+        val abLoopLabel = stringResource(R.string.player_ab_loop)
+        val screenshotLabel = stringResource(R.string.player_screenshot)
+        val moreActions = moreSheetActions(
+            state = moreState,
+            onLock = {
+                viewModel.toggleLock()
+                showMoreSheet = false
+            },
+            onOpenAudio = {
+                showMoreSheet = false
+                showAudioSheet = true
+            },
+            onOpenAspect = {
+                showMoreSheet = false
+                showAspectSheet = true
+            },
+            onOpenSleepTimer = {
+                showMoreSheet = false
+                showSleepSheet = true
+            },
+            onOpenChapters = {
+                showMoreSheet = false
+                showChapterSheet = true
+            },
+            onOpenDecoder = {
+                showMoreSheet = false
+                showDecoderSheet = true
+            },
+            onOpenVideoTools = {
+                showMoreSheet = false
+                showVideoToolsSheet = true
+            },
+            onOpenAbLoop = {
+                showMoreSheet = false
+                showAbLoopSheet = true
+            },
+            onScreenshot = screenshotAction,
+            onOpenStats = {
+                showMoreSheet = false
+                viewModel.refreshDiagnostics()
+                showStatsSheet = true
+            },
         )
+        // A-B 循环与截图已提至顶部 4 格快捷磁贴，下方列表去重保持精炼。
+        val listActions = moreActions.filter { it.label != abLoopLabel && it.label != screenshotLabel }
+        PlayerAdaptiveSheet(
+            title = stringResource(R.string.player_more),
+            onDismiss = { showMoreSheet = false },
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.lg)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                ) {
+                    MoreQuickTile(
+                        icon = Icons.Outlined.Bedtime,
+                        label = stringResource(R.string.player_night_mode),
+                        active = state.nightModeEnabled,
+                        activeColor = PlayerTokens.Accent,
+                        onClick = {
+                            toggleNightMode(!state.nightModeEnabled)
+                            showMoreSheet = false
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    val aspectLabel = aspectLabels[state.playback.aspect]
+                        ?: stringResource(R.string.player_quick_aspect)
+                    MoreQuickTile(
+                        icon = Icons.Outlined.AspectRatio,
+                        label = aspectLabel,
+                        active = state.playback.aspect != state.playbackPrefs.defaultAspect,
+                        activeColor = PlayerTokens.Accent,
+                        onClick = {
+                            val entries = VideoAspect.entries
+                            val next = entries[(state.playback.aspect.ordinal + 1) % entries.size]
+                            viewModel.setAspect(next)
+                            showFeedback(aspectLabels[next].orEmpty())
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MoreQuickTile(
+                        icon = Icons.Outlined.CameraAlt,
+                        label = stringResource(R.string.player_quick_screenshot),
+                        active = false,
+                        activeColor = PlayerTokens.Accent,
+                        onClick = screenshotAction,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MoreQuickTile(
+                        icon = Icons.Outlined.Repeat,
+                        label = stringResource(R.string.player_quick_ab_loop),
+                        active = state.abLoop.pointAMs != null || state.abLoop.pointBMs != null,
+                        activeColor = PlayerTokens.Warning,
+                        onClick = {
+                            showMoreSheet = false
+                            showAbLoopSheet = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                HorizontalDivider()
+                listActions.forEach { action ->
+                    SelectionRow(
+                        label = action.label,
+                        selected = false,
+                        icon = action.icon,
+                        supportingText = action.supportingText,
+                        onClick = action.onClick,
+                    )
+                }
+            }
+        }
     }
 
     if (showChapterSheet) {
@@ -1119,6 +1377,7 @@ private fun PlayerScreenContent(
                 viewModel.jumpToChapter(chapter)
                 showChapterSheet = false
             },
+            onBack = { showChapterSheet = false; showMoreSheet = true },
             onDismiss = { showChapterSheet = false },
         )
     }
@@ -1130,11 +1389,16 @@ private fun PlayerScreenContent(
                 viewModel.setHardwareDecoderMode(mode)
                 showDecoderSheet = false
             },
+            onBack = { showDecoderSheet = false; showMoreSheet = true },
             onDismiss = { showDecoderSheet = false },
         )
     }
 
-    if (showVideoToolsSheet) {
+    AnimatedVisibility(
+        visible = showVideoToolsSheet,
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(120)),
+    ) {
         VideoToolsSheet(
             transform = state.videoTransform,
             color = state.videoColor,
@@ -1146,16 +1410,24 @@ private fun PlayerScreenContent(
             onResetTransform = viewModel::resetVideoTransform,
             onResetColor = viewModel::resetVideoColor,
             onStepFrame = viewModel::stepFrame,
+            onBack = { showVideoToolsSheet = false; showMoreSheet = true },
             onDismiss = { showVideoToolsSheet = false },
+            nightModeEnabled = state.nightModeEnabled,
+            onToggleNightMode = ::toggleNightMode,
         )
     }
 
-    if (showAbLoopSheet) {
+    AnimatedVisibility(
+        visible = showAbLoopSheet,
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(120)),
+    ) {
         AbLoopSheet(
             abLoop = state.abLoop,
             onSetPointA = viewModel::setAbLoopPointA,
             onSetPointB = viewModel::setAbLoopPointB,
             onClear = viewModel::clearAbLoop,
+            onBack = { showAbLoopSheet = false; showMoreSheet = true },
             onDismiss = { showAbLoopSheet = false },
         )
     }
@@ -1163,34 +1435,30 @@ private fun PlayerScreenContent(
     if (showStatsSheet) {
         PlayerStatsSheet(
             diagnostics = state.diagnostics,
+            onBack = { showStatsSheet = false; showMoreSheet = true },
             onDismiss = { showStatsSheet = false },
         )
     }
 
     if (showSleepSheet) {
-        val currentOption = when (val timer = state.sleepTimer) {
+        // 睡眠定时面板独立订阅实时倒计时，避免主播放页每秒全量重组。
+        val liveSleepTimer by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+        val currentOption = when (val timer = liveSleepTimer) {
             SleepTimerState.Off -> SleepTimerOption.OFF
             SleepTimerState.EndOfEpisode -> SleepTimerOption.END_OF_EPISODE
             is SleepTimerState.Countdown -> timer.option
         }
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showSleepSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        PlayerAdaptiveSheet(
+            title = stringResource(R.string.player_sleep_timer),
+            onDismiss = { showSleepSheet = false },
+            onBack = { showSleepSheet = false; showMoreSheet = true },
         ) {
-            ImmersiveSheetWindowEffect()
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.lg)) {
-                Text(
-                    text = stringResource(R.string.player_sleep_timer),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-                )
                 SleepTimerOption.entries.forEach { option ->
-                    val remaining = if (option == currentOption && state.sleepTimer is SleepTimerState.Countdown) {
+                    val remaining = if (option == currentOption && liveSleepTimer is SleepTimerState.Countdown) {
                         stringResource(
                             R.string.player_sleep_remaining,
-                            formatDuration((state.sleepTimer as SleepTimerState.Countdown).remainingSeconds * 1_000L),
+                            formatDuration((liveSleepTimer as SleepTimerState.Countdown).remainingSeconds * 1_000L),
                         )
                     } else {
                         null
@@ -1256,6 +1524,7 @@ private fun PlayerScreenContent(
             onDismiss = { showSubtitleSheet = false },
         )
     }
+    }
 }
 
 
@@ -1285,14 +1554,13 @@ fun aspectSheetActions(current: VideoAspect, onPick: (VideoAspect) -> Unit): Lis
     }
 
 /**
- * “更多”面板的条目：锁定屏幕、音轨与画面比例导航。
- * 旋转屏幕已提为顶栏独立按钮（F-19），此处不再保留第二入口；
- * “播放引擎”技术行已在 F-17 移除。
+ * “更多”面板的条目：音轨、画面比例、定时、章节与专业工具导航。
+ * 锁屏已置于底栏独立按钮、旋转屏幕已置于顶栏独立按钮，此处不再重复。
  */
 @Composable
 fun moreSheetActions(
     state: PlayerUiState,
-    onLock: () -> Unit,
+    onLock: () -> Unit = {},
     onOpenAudio: () -> Unit,
     onOpenAspect: () -> Unit,
     onOpenSleepTimer: (() -> Unit)? = null,
@@ -1303,14 +1571,8 @@ fun moreSheetActions(
     onScreenshot: () -> Unit = {},
     onOpenStats: () -> Unit = {},
 ): List<SheetAction> = buildList {
-    add(
-        SheetAction(
-            label = stringResource(R.string.player_lock_screen),
-            icon = Icons.Outlined.Lock,
-            kind = SheetActionKind.Action,
-            onClick = onLock,
-        ),
-    )
+    @Suppress("UNUSED_EXPRESSION")
+    onLock
     add(
         SheetAction(
             label = stringResource(R.string.player_audio_sheet_title),
@@ -1489,7 +1751,7 @@ internal fun SelectionRow(
  * 下半部保留上一集/下一集与播放模式。队列限高懒加载，打开或当前项变化时定位到当前项。
  * 面板窗口复用 [ImmersiveSheetWindowEffect] 保持沉浸式（F-38）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlaybackQueueSheet(
     state: PlayerUiState,
@@ -1499,57 +1761,27 @@ fun PlaybackQueueSheet(
     onSelectMode: (PlayMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
     LaunchedEffect(state.queueIndex) {
         if (state.queueIndex in state.queue.indices) {
             listState.scrollToItem(state.queueIndex)
         }
     }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    val title = when {
+        state.queue.isEmpty() -> stringResource(R.string.player_queue_empty_title)
+        state.queueIndex in state.queue.indices -> stringResource(R.string.player_queue_title, state.queueIndex + 1, state.queue.size)
+        else -> stringResource(R.string.player_queue)
+    }
+    PlayerAdaptiveSheet(
+        title = title,
+        onDismiss = onDismiss,
     ) {
-        ImmersiveSheetWindowEffect()
-        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.lg)) {
-            Text(
-                text = when {
-                    state.queue.isEmpty() -> stringResource(R.string.player_queue_empty_title)
-                    state.queueIndex in state.queue.indices -> stringResource(R.string.player_queue_title, state.queueIndex + 1, state.queue.size)
-                    else -> stringResource(R.string.player_queue)
-                },
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-            )
-            HorizontalDivider()
-            QueueSectionTitle(stringResource(R.string.player_queue_section_list))
-            if (state.queue.isNotEmpty()) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .fillMaxHeight(0.5f)
-                        .testTag("播放队列列表"),
-                ) {
-                    itemsIndexed(state.queue, key = { index, item -> "${item.mediaId}:${item.path}:$index" }) { index, item ->
-                        // 隐私：只展示文件名，不展示完整路径。
-                        SelectionRow(
-                            label = item.path.substringAfterLast('/').ifBlank { item.path },
-                            selected = index == state.queueIndex,
-                            onClick = { onSelectItem(index) },
-                        )
-                    }
-                }
-            }
-            HorizontalDivider()
-            QueueSectionTitle(stringResource(R.string.player_queue_section_quick))
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = Spacing.lg),
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
             ) {
                 QueueActionButton(
                     label = stringResource(R.string.player_previous),
@@ -1566,28 +1798,99 @@ fun PlaybackQueueSheet(
                     modifier = Modifier.weight(1f),
                 )
             }
-            HorizontalDivider(modifier = Modifier.padding(top = Spacing.sm))
-            QueueSectionTitle(stringResource(R.string.player_queue_section_mode))
-            PlayMode.entries.forEach { mode ->
-                SelectionRow(
-                    label = stringResource(mode.labelRes),
-                    selected = mode == state.playMode,
-                    icon = mode.icon,
-                    onClick = { onSelectMode(mode) },
-                )
+            HorizontalDivider()
+            if (state.queue.isNotEmpty()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 300.dp)
+                        .testTag("播放队列列表"),
+                ) {
+                    itemsIndexed(state.queue, key = { index, item -> "${item.mediaId}:${item.path}:$index" }) { index, item ->
+                        // 隐私：只展示文件名，不展示完整路径。
+                        SelectionRow(
+                            label = item.path.substringAfterLast('/').ifBlank { item.path },
+                            selected = index == state.queueIndex,
+                            onClick = { onSelectItem(index) },
+                        )
+                    }
+                }
+            }
+            HorizontalDivider()
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+            ) {
+                PlayMode.entries.forEach { mode ->
+                    val selected = mode == state.playMode
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectMode(mode) },
+                        leadingIcon = {
+                            Icon(mode.icon, contentDescription = null)
+                        },
+                        label = { Text(stringResource(mode.labelRes)) },
+                    )
+                }
             }
         }
     }
 }
 
+/** 「更多」抽屉顶部 4 格圆角磨砂快捷磁贴：高频操作一步直达。 */
 @Composable
-private fun QueueSectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-    )
+private fun MoreQuickTile(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = if (active) {
+        activeColor.copy(alpha = 0.22f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val borderColor = if (active) activeColor.copy(alpha = 0.65f) else PlayerTokens.LockBorder
+    val contentColor = if (active) PlayerTokens.Text else MaterialTheme.colorScheme.onSurface
+    val iconColor = if (active) activeColor else MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(Radius.card),
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.heightIn(min = 68.dp),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.CenterVertically),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 /** 队列面板中的上一集/下一集动作行：是动作不是选择，不带任何勾选标记。 */

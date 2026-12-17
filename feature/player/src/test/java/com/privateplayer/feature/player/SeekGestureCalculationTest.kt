@@ -82,4 +82,58 @@ class SeekGestureCalculationTest {
         assertNull(calculateSeekGesture(0, 100_000, Float.NaN, 0.1f))
         assertNull(calculateSeekGesture(0, 100_000, 20f, Float.POSITIVE_INFINITY))
     }
+
+    @Test
+    fun `快划后慢下来立即恢复 1 倍精细微调`() {
+        val tracker = IncrementalSeekTracker(originMs = 0L, durationMs = 3_600_000L)
+
+        val fast = tracker.update(dxDp = 60f, dyDp = 0f, elapsedMs = 16L)!!
+        assertTrue(fast.accelerated)
+        assertEquals(5, fast.tickSeconds)
+        assertEquals(90_000L, fast.targetMs)
+
+        // 随后 1000ms 内滑动 8dp：倍率立刻回到 1×，只推进 1 秒。
+        val slowFirst = tracker.update(dxDp = 68f, dyDp = 0f, elapsedMs = 1_016L)!!
+        assertFalse(slowFirst.accelerated)
+        assertEquals(1, slowFirst.tickSeconds)
+        assertEquals(91_000L, slowFirst.targetMs)
+        assertEquals(91_000L, slowFirst.deltaMs)
+
+        val slowSecond = tracker.update(dxDp = 76f, dyDp = 0f, elapsedMs = 2_016L)!!
+        assertFalse(slowSecond.accelerated)
+        assertEquals(92_000L, slowSecond.targetMs)
+        assertEquals(92_000L, slowSecond.deltaMs)
+    }
+
+    @Test
+    fun `上滑超过阈值标记取消并在滑回后自动恢复`() {
+        val tracker = IncrementalSeekTracker(originMs = 60_000L, durationMs = 300_000L)
+
+        val atThreshold = tracker.update(dxDp = 0f, dyDp = -44f, elapsedMs = 16L)!!
+        assertFalse(atThreshold.cancelled)
+
+        val pastThreshold = tracker.update(dxDp = 0f, dyDp = -44.5f, elapsedMs = 32L)!!
+        assertTrue(pastThreshold.cancelled)
+
+        val backInside = tracker.update(dxDp = 0f, dyDp = -20f, elapsedMs = 48L)!!
+        assertFalse(backInside.cancelled)
+    }
+
+    @Test
+    fun `增量跟踪器目标和增量限制在边界内并拒绝非法输入`() {
+        val low = IncrementalSeekTracker(originMs = 1_000L, durationMs = 120_000L)
+            .update(dxDp = -100f, dyDp = 0f, elapsedMs = 16L)!!
+        assertEquals(0L, low.targetMs)
+        assertEquals(-1_000L, low.deltaMs)
+
+        val high = IncrementalSeekTracker(originMs = 119_000L, durationMs = 120_000L)
+            .update(dxDp = 100f, dyDp = 0f, elapsedMs = 16L)!!
+        assertEquals(120_000L, high.targetMs)
+        assertEquals(1_000L, high.deltaMs)
+
+        assertNull(IncrementalSeekTracker(0L, 0L).update(10f, 0f, 16L))
+        assertNull(IncrementalSeekTracker(0L, 100_000L).update(Float.NaN, 0f, 16L))
+        assertNull(IncrementalSeekTracker(0L, 100_000L).update(10f, Float.POSITIVE_INFINITY, 16L))
+        assertNull(IncrementalSeekTracker(0L, 100_000L).update(10f, 0f, -1L))
+    }
 }

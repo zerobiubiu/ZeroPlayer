@@ -37,6 +37,9 @@ object PlayerTokens {
     /** 锁屏提示底色：黑曜石 72%。 */
     val LockScrim: Color = Obsidian.copy(alpha = 0.72f)
 
+    /** 悬浮玻璃面板与胶囊底色：黑曜石 88%。 */
+    val GlassScrim: Color = Obsidian.copy(alpha = 0.88f)
+
     /** 锁屏提示描边：16% 白。 */
     val LockBorder: Color = Color.White.copy(alpha = 0.16f)
 
@@ -111,12 +114,12 @@ object PlayerTokens {
     val SpeedBubbleLift: Dp = 52.dp
 
     /** 进度条与 HUD 尺寸。 */
-    val SeekTrackHeight: Dp = 4.dp
+    val SeekTrackHeight: Dp = 3.dp
     val SeekTrackHeightActive: Dp = 6.dp
-    val SeekThumbSize: Dp = 14.dp
-    val SeekThumbSizeActive: Dp = 18.dp
+    val SeekThumbSize: Dp = 10.dp
+    val SeekThumbSizeActive: Dp = 16.dp
     val MeterBarHeight: Dp = 4.dp
-    val MeterHudWidth: Dp = 220.dp
+    val MeterHudWidth: Dp = 196.dp
     val HudIcon: Dp = 20.dp
 
     // 间距复用应用刻度。

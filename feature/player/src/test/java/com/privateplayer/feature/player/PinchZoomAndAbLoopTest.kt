@@ -89,6 +89,64 @@ class PinchZoomAndAbLoopTest {
     }
 
     @Test
+    fun `从非原始比例捏回接近百分百时磁吸归零并清除平移`() {
+        val snapped = applyPinchToTransform(
+            current = VideoTransform(zoom = 0.10f, panX = 0.3f, panY = -0.2f),
+            zoomFactor = 0.96f,
+            panDelta = Offset(50f, -50f),
+            containerSize = IntSize(400, 200),
+        )
+        val crossed = applyPinchToTransform(
+            current = VideoTransform(zoom = 0.04f, panX = 0.2f, panY = 0.1f),
+            zoomFactor = 0.946f,
+            panDelta = Offset.Zero,
+            containerSize = IntSize(400, 200),
+        )
+
+        assertEquals(0f, snapped.zoom, 0f)
+        assertEquals(0f, snapped.panX, 0f)
+        assertEquals(0f, snapped.panY, 0f)
+        assertEquals(0f, crossed.zoom, 0f)
+        assertEquals(0f, crossed.panX, 0f)
+        assertEquals(0f, crossed.panY, 0f)
+    }
+
+    @Test
+    fun `从原始比例起手捏合不会被磁吸卡死`() {
+        val zoomedIn = applyPinchToTransform(
+            current = VideoTransform(),
+            zoomFactor = 1.03f,
+            panDelta = Offset.Zero,
+            containerSize = IntSize(400, 200),
+        )
+        val zoomedOut = applyPinchToTransform(
+            current = VideoTransform(),
+            zoomFactor = 0.97f,
+            panDelta = Offset.Zero,
+            containerSize = IntSize(400, 200),
+        )
+
+        assertTrue(zoomedIn.zoom > 0.03f)
+        assertTrue(zoomedIn.zoom <= 0.06f)
+        assertTrue(zoomedOut.zoom < -0.03f)
+        assertTrue(zoomedOut.zoom >= -0.06f)
+    }
+
+    @Test
+    fun `远离原始比例的捏合不会误触发磁吸`() {
+        val result = applyPinchToTransform(
+            current = VideoTransform(zoom = 0.04f, panX = 0.1f, panY = 0.1f),
+            zoomFactor = 1.007f,
+            panDelta = Offset.Zero,
+            containerSize = IntSize(400, 200),
+        )
+
+        assertEquals(0.0501f, result.zoom, 0.001f)
+        assertEquals(0.1f, result.panX, 0.0001f)
+        assertEquals(0.1f, result.panY, 0.0001f)
+    }
+
+    @Test
     fun `无效缩放倍率不改变现有变换`() {
         val current = VideoTransform(zoom = 1f, panX = 0.2f, panY = -0.1f)
 

@@ -1,6 +1,7 @@
 package com.privateplayer.feature.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,20 +19,18 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,15 +39,15 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.privateplayer.core.design.R as DesignR
-import com.privateplayer.core.design.components.ImmersiveSheetWindowEffect
 import com.privateplayer.core.design.components.SubtitleAppearanceActions
 import com.privateplayer.core.design.components.SubtitleAppearanceControls
+import com.privateplayer.core.design.theme.Obsidian
+import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.core.playback.MediaTrack
 import com.privateplayer.domain.model.SubtitlePreferences
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SubtitleSheet(
     tracks: List<MediaTrack>,
@@ -65,20 +64,17 @@ internal fun SubtitleSheet(
     secondaryTrackId: String? = null,
     onSelectSecondaryTrack: (String?) -> Unit = {},
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    PlayerAdaptiveSheet(
+        title = stringResource(R.string.player_subtitle),
+        onDismiss = onDismiss,
     ) {
-        ImmersiveSheetWindowEffect()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.lg)) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = Spacing.lg),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
-                Text(stringResource(R.string.player_subtitle), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = onImportSubtitle) {
+                FilledTonalButton(onClick = onImportSubtitle) {
                     Icon(Icons.Outlined.Add, contentDescription = null)
                     Text(stringResource(R.string.player_subtitle_import))
                 }
@@ -187,8 +183,9 @@ internal fun PlayerSubtitleDelayPanel(
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
                 .semantics { paneTitle = title },
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+            shape = RoundedCornerShape(Radius.card),
+            color = Obsidian.copy(alpha = 0.88f),
+            border = BorderStroke(1.dp, PlayerTokens.LockBorder),
         ) {
             Column(Modifier.padding(bottom = Spacing.sm)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -256,8 +253,9 @@ internal fun PlayerSubtitleAppearancePanel(
                 .fillMaxWidth()
                 .heightIn(max = maxHeight * 0.46f)
                 .semantics { paneTitle = title },
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+            shape = RoundedCornerShape(Radius.card),
+            color = Obsidian.copy(alpha = 0.88f),
+            border = BorderStroke(1.dp, PlayerTokens.LockBorder),
         ) {
             Column {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
