@@ -53,11 +53,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -130,6 +130,7 @@ fun PrivatePlayerRoot(
     val showImports by externalIntents.showImports.collectAsStateWithLifecycle()
     val readyMediaId by externalIntents.readyMediaId.collectAsStateWithLifecycle()
     val transfer by fileTransfers.state.collectAsStateWithLifecycle()
+    val rootSnackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     var localDirectory by rememberSaveable { mutableStateOf("") }
     var wifiDirectory by rememberSaveable { mutableStateOf<String?>(null) }
@@ -246,8 +247,8 @@ fun PrivatePlayerRoot(
             }
         }
         if (loadedPrivacy == null) {
-            // 设置尚未加载时先给黑曜石底，避免应用锁开启时闪露内容。
-            Box(Modifier.fillMaxSize().background(Obsidian))
+            // 设置尚未加载时沿用当前主题背景，浅色主题冷启动不闪黑屏。
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
             return@PrivatePlayerTheme
         }
         val navController = rememberNavController()
@@ -285,7 +286,6 @@ fun PrivatePlayerRoot(
         val lockScreenVisible = locked && loadedPrivacy.appLockEnabled
         val entry by navController.currentBackStackEntryAsState()
         val currentRoute = entry?.destination?.route
-        val showBottomBarRoute = currentRoute == Routes.HOME || currentRoute == Routes.SETTINGS
         val isPlayerRoute = currentRoute == Routes.PLAYER
 
         DisposableEffect(context, darkTheme, isPlayerRoute, lockScreenVisible) {
@@ -319,6 +319,13 @@ fun PrivatePlayerRoot(
                 }
             }
         }
+        LaunchedEffect(transfer.exporting, transfer.message, transfer.isError) {
+            val message = transfer.message
+            if (!transfer.exporting && message != null && !transfer.isError) {
+                rootSnackbarHostState.showSnackbar(message)
+                fileTransfers.dismissMessage()
+            }
+        }
 
         val widthSizeClass = if (activity != null) {
             calculateWindowSizeClass(activity).widthSizeClass
@@ -331,7 +338,6 @@ fun PrivatePlayerRoot(
         var selectedHomeMediaId by rememberSaveable { mutableStateOf<Long?>(null) }
         var selectedSettingsSectionId by rememberSaveable { mutableStateOf(SettingsSection.PLAYBACK.id) }
         val hasImportTasks by imports.hasActionableTasks.collectAsStateWithLifecycle()
-        val showBottomBar = compact && showBottomBarRoute && !(currentRoute == Routes.HOME && homeSelectionMode)
         val showFab = !expanded && currentRoute == Routes.HOME && !showImports && !homeSelectionMode && hasImportTasks
 
         Box(Modifier.fillMaxSize()) {
@@ -344,21 +350,14 @@ fun PrivatePlayerRoot(
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = if (currentRoute == Routes.PLAYER) Color.Black else MaterialTheme.colorScheme.background,
-            bottomBar = {
-                if (showBottomBar) RootBottomBar(navController, currentRoute)
-            },
+            snackbarHost = { SnackbarHost(rootSnackbarHostState) },
             floatingActionButton = {
                 if (showFab) {
                     ImportTasksFab(hasTasks = hasImportTasks, onClick = externalIntents::showImportTasks)
                 }
             },
         ) { padding ->
-            val rootModifier = if (showBottomBar) {
-                Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
-            } else {
-                Modifier.fillMaxSize()
-            }
-            Row(modifier = rootModifier) {
+            Row(modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 // 播放页始终占满窗口，不保留展开宽度下的左侧导航轨。
                 if (!compact && !isPlayerRoute) {
                     NavigationRail {
@@ -467,6 +466,7 @@ fun PrivatePlayerRoot(
                                             onShareFile = fileTransfers::share,
                                             onSelectionModeChange = { homeSelectionMode = it },
                                             bottomFabInset = false,
+                                            onOpenSettings = null,
                                             openVideoToDetail = true,
                                             modifier = Modifier.fillMaxSize(),
                                         )
@@ -514,6 +514,11 @@ fun PrivatePlayerRoot(
                                         onShareFile = fileTransfers::share,
                                         onSelectionModeChange = { homeSelectionMode = it },
                                         bottomFabInset = showFab,
+                                        onOpenSettings = if (compact) {
+                                            { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } }
+                                        } else {
+                                            null
+                                        },
                                         modifier = if (compact) Modifier.fillMaxSize() else Modifier.fillMaxSize().widthIn(max = 720.dp),
                                     )
                                 }
@@ -546,6 +551,11 @@ fun PrivatePlayerRoot(
                                 SettingsHubScreen(
                                     onOpenSection = { section ->
                                         navController.navigate(Routes.settingsSection(section.id)) { launchSingleTop = true }
+                                    },
+                                    onBack = if (compact) {
+                                        { navController.popBackStack() }
+                                    } else {
+                                        null
                                     },
                                 )
                             }
@@ -598,14 +608,17 @@ fun PrivatePlayerRoot(
                     )
                 }
                 if (transfer.exporting) ExportProgressDialog(transfer, fileTransfers::cancelExport)
-                else (importActionError ?: transfer.message)?.let { message ->
-                    val dismissMessage = if (importActionError != null) imports::dismissTaskActionError else fileTransfers::dismissMessage
-                    AlertDialog(
-                        onDismissRequest = dismissMessage,
-                        title = { Text(stringResource(if (importActionError != null) R.string.app_import_tasks_title else R.string.app_transfer_dialog_title)) },
-                        text = { Text(message) },
-                        confirmButton = { TextButton(onClick = dismissMessage) { Text(stringResource(R.string.app_transfer_dismiss)) } },
-                    )
+                else {
+                    val dialogMessage = importActionError ?: transfer.message?.takeIf { transfer.isError }
+                    if (dialogMessage != null) {
+                        val dismissMessage = if (importActionError != null) imports::dismissTaskActionError else fileTransfers::dismissMessage
+                        AlertDialog(
+                            onDismissRequest = dismissMessage,
+                            title = { Text(stringResource(if (importActionError != null) R.string.app_import_tasks_title else R.string.app_transfer_dialog_title)) },
+                            text = { Text(dialogMessage) },
+                            confirmButton = { TextButton(onClick = dismissMessage) { Text(stringResource(R.string.app_transfer_dismiss)) } },
+                        )
+                    }
                 }
             }
             }
@@ -717,20 +730,20 @@ private fun AppLockGate(onUnlocked: () -> Unit, modifier: Modifier = Modifier) {
             Text(
                 text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.titleLarge,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,
             )
             Text(
                 text = stringResource(R.string.app_lock_message),
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.72f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             errorText?.let { message ->
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFFFB4AB),
+                    color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -784,34 +797,6 @@ private fun ImportTasksDialogHost(
         trashBytes = trashBytes,
         onEmptyTrash = imports::emptyTrash,
     )
-}
-
-@Composable
-private fun RootBottomBar(navController: NavHostController, currentRoute: String?) {
-    NavigationBar {
-        NavigationBarItem(
-            selected = currentRoute == Routes.HOME,
-            onClick = { navController.navigateToTopLevel(Routes.HOME) },
-            icon = {
-                Icon(
-                    if (currentRoute == Routes.HOME) Icons.Filled.Home else Icons.Outlined.Home,
-                    contentDescription = null,
-                )
-            },
-            label = { Text(stringResource(R.string.app_nav_home)) },
-        )
-        NavigationBarItem(
-            selected = currentRoute == Routes.SETTINGS,
-            onClick = { navController.navigateToTopLevel(Routes.SETTINGS) },
-            icon = {
-                Icon(
-                    if (currentRoute == Routes.SETTINGS) Icons.Filled.Settings else Icons.Outlined.Settings,
-                    contentDescription = null,
-                )
-            },
-            label = { Text(stringResource(R.string.app_nav_settings)) },
-        )
-    }
 }
 
 private fun NavHostController.navigateToTopLevel(route: String) {

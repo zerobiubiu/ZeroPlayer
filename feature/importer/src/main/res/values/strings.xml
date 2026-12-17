@@ -37,7 +37,6 @@
     <string name="wifi_permission_denied">尚未获得局域网权限，可在启动时申请或前往系统设置。</string>
     <string name="wifi_permission_manual">请打开系统设置，在本应用的权限中允许局域网访问。</string>
     <string name="wifi_go_settings">去设置</string>
-    <string name="wifi_import_settings">导入设置</string>
     <string name="wifi_uploads_title">本次上传</string>
     <string name="wifi_uploads_waiting">等待上传文件</string>
     <string name="wifi_transfer_receiving">接收中</string>

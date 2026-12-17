@@ -31,6 +31,7 @@ data class FileTransferState(
     val copied: Long = 0L,
     val total: Long = 0L,
     val message: String? = null,
+    val isError: Boolean = false,
     val shareIntent: Intent? = null,
 )
 
@@ -116,23 +117,29 @@ class FileTransferViewModel @Inject constructor(
         savedState.set<String?>(KEY_EXPORT_PATH, null)
         if (path == null || destination == null) return
         if (mutableState.value.exporting) {
-            mutableState.update { it.copy(message = context.getString(R.string.app_export_busy)) }
+            mutableState.update {
+                it.copy(message = context.getString(R.string.app_export_busy), isError = true)
+            }
             return
         }
-        mutableState.update { it.copy(exporting = true, copied = 0L, total = 0L, message = null) }
+        mutableState.update { it.copy(exporting = true, copied = 0L, total = 0L, message = null, isError = false) }
         exportJob = viewModelScope.launch {
             try {
                 manager.export(path, destination) { copied, total ->
                     mutableState.update { it.copy(copied = copied, total = total) }
                 }
-                mutableState.update { it.copy(exporting = false, message = context.getString(R.string.app_export_done)) }
+                mutableState.update {
+                    it.copy(exporting = false, message = context.getString(R.string.app_export_done), isError = false)
+                }
             } catch (cancelled: CancellationException) {
-                mutableState.update { it.copy(exporting = false, message = context.getString(R.string.app_export_canceled)) }
+                mutableState.update {
+                    it.copy(exporting = false, message = context.getString(R.string.app_export_canceled), isError = false)
+                }
                 throw cancelled
             } catch (error: Exception) {
                 val reason = error.message ?: context.getString(R.string.app_export_write_failed)
                 mutableState.update {
-                    it.copy(exporting = false, message = context.getString(R.string.app_export_failed, reason))
+                    it.copy(exporting = false, message = context.getString(R.string.app_export_failed, reason), isError = true)
                 }
             }
         }
@@ -149,14 +156,16 @@ class FileTransferViewModel @Inject constructor(
                 throw cancelled
             } catch (error: Exception) {
                 val reason = error.message ?: context.getString(R.string.app_share_read_failed)
-                mutableState.update { it.copy(message = context.getString(R.string.app_share_failed, reason)) }
+                mutableState.update {
+                    it.copy(message = context.getString(R.string.app_share_failed, reason), isError = true)
+                }
             }
         }
     }
 
     fun consumeShare() { mutableState.update { it.copy(shareIntent = null) } }
-    fun reportError(message: String) { mutableState.update { it.copy(message = message) } }
-    fun dismissMessage() { mutableState.update { it.copy(message = null) } }
+    fun reportError(message: String) { mutableState.update { it.copy(message = message, isError = true) } }
+    fun dismissMessage() { mutableState.update { it.copy(message = null, isError = false) } }
 
     private companion object { const val KEY_EXPORT_PATH = "pending_export_path" }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -71,7 +71,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatBytes
-import com.privateplayer.core.design.R as DesignR
 import com.privateplayer.core.design.components.SwitchRow
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.design.theme.tabular
@@ -94,7 +93,6 @@ fun WifiImportSheet(
     val state by viewModel.webUploadState.collectAsStateWithLifecycle()
     val freeBytes by viewModel.freeBytes.collectAsStateWithLifecycle()
     val trashBytes by viewModel.trashBytes.collectAsStateWithLifecycle()
-    val preferences by viewModel.importPreferences.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val active = state.status == WebUploadStatus.STARTING || state.status == WebUploadStatus.RUNNING
     val endpoints = if (state.status == WebUploadStatus.RUNNING) state.endpoints else emptyList()
@@ -183,7 +181,7 @@ fun WifiImportSheet(
                                     },
                                 )
                             }
-                            WifiRiskNotice(pinEnabled = state.accessPin != null)
+                            WifiRiskNotice(pinEnabled = state.accessPin != null, compact = true)
                         }
                     } else {
                         SwitchRow(
@@ -216,6 +214,19 @@ fun WifiImportSheet(
                             modifier = inset.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
+                }
+            }
+            if (state.transfers.isNotEmpty()) {
+                item { SectionTitle(R.string.wifi_uploads_title, inset) }
+                items(state.transfers, key = { it.id }) { transfer ->
+                    TransferRow(
+                        transfer = transfer,
+                        trashBytes = trashBytes,
+                        modifier = inset,
+                        onRetry = { transfer.taskId?.let(viewModel::retry) },
+                        onCancel = { transfer.taskId?.let(viewModel::cancel) },
+                        onEmptyTrash = viewModel::emptyTrash,
+                    )
                 }
             }
             if (endpoints.isNotEmpty()) {
@@ -275,37 +286,7 @@ fun WifiImportSheet(
                     }
                 }
             }
-            item {
-                Column {
-                    HorizontalDivider(modifier = inset)
-                    SectionTitle(R.string.wifi_import_settings, inset.padding(top = Spacing.md))
-                    SwitchRow(
-                        title = stringResource(DesignR.string.design_import_thumbnails),
-                        description = null,
-                        checked = preferences.generateThumbnails,
-                        onCheckedChange = viewModel::setGenerateThumbnails,
-                    )
-                    SwitchRow(
-                        title = stringResource(DesignR.string.design_import_duplicates),
-                        description = null,
-                        checked = preferences.duplicateDetection,
-                        onCheckedChange = viewModel::setDuplicateDetection,
-                    )
-                }
-            }
-            if (state.transfers.isNotEmpty()) {
-                item { SectionTitle(R.string.wifi_uploads_title, inset) }
-                items(state.transfers, key = { it.id }) { transfer ->
-                    TransferRow(
-                        transfer = transfer,
-                        trashBytes = trashBytes,
-                        modifier = inset,
-                        onRetry = { transfer.taskId?.let(viewModel::retry) },
-                        onCancel = { transfer.taskId?.let(viewModel::cancel) },
-                        onEmptyTrash = viewModel::emptyTrash,
-                    )
-                }
-            } else if (state.status == WebUploadStatus.RUNNING) {
+            if (state.transfers.isEmpty() && state.status == WebUploadStatus.RUNNING) {
                 item {
                     Text(
                         stringResource(R.string.wifi_uploads_waiting),
@@ -443,41 +424,63 @@ private fun AccessPinCard(pin: String, copied: Boolean, onCopy: () -> Unit) {
 }
 
 @Composable
-private fun WifiRiskNotice(pinEnabled: Boolean) {
-    val containerColor = if (pinEnabled) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.tertiaryContainer
-    }
-    val contentColor = if (pinEnabled) {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    } else {
-        MaterialTheme.colorScheme.onTertiaryContainer
-    }
-    Surface(
-        color = containerColor,
-        contentColor = contentColor,
-        shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
-    ) {
+private fun WifiRiskNotice(pinEnabled: Boolean, compact: Boolean = false) {
+    if (compact) {
+        // 服务运行中压缩为单行提示，把首屏空间让给上传进度。
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
         ) {
             Icon(
                 imageVector = if (pinEnabled) Icons.Outlined.Info else Icons.Outlined.WarningAmber,
                 contentDescription = null,
-                modifier = Modifier.padding(end = Spacing.sm),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(Spacing.lg),
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(if (pinEnabled) R.string.wifi_risk_pin_title else R.string.wifi_risk_title),
-                    style = MaterialTheme.typography.bodyMedium,
+            Text(
+                text = stringResource(R.string.wifi_risk_title),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    } else {
+        val containerColor = if (pinEnabled) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.tertiaryContainer
+        }
+        val contentColor = if (pinEnabled) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onTertiaryContainer
+        }
+        Surface(
+            color = containerColor,
+            contentColor = contentColor,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            ) {
+                Icon(
+                    imageVector = if (pinEnabled) Icons.Outlined.Info else Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    modifier = Modifier.padding(end = Spacing.sm),
                 )
-                Text(
-                    text = stringResource(if (pinEnabled) R.string.wifi_risk_pin_detail else R.string.wifi_risk_detail),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(if (pinEnabled) R.string.wifi_risk_pin_title else R.string.wifi_risk_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(if (pinEnabled) R.string.wifi_risk_pin_detail else R.string.wifi_risk_detail),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }

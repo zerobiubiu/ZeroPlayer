@@ -167,22 +167,31 @@ class CopyResourceGateTest {
     }
 
     @Test
-    fun `同名导入设置在设置页与 Wi-Fi 面板共用同一资源`() {
-        // F-10：两个开关的文案只在 core/design 定义一次，两个页面都引用它。
+    fun `导入设置开关文案仅在 core design 定义并由设置页引用`() {
+        // F-10：两个开关的文案只在 core/design 定义一次，设置页引用；Wi-Fi 面板不再重复展示全局设置。
         val design = File(repoRoot, "core/design/src/main/res/values/strings.xml").readText()
-        assertTrue(design.contains("name=\"design_import_thumbnails\""))
-        assertTrue(design.contains("name=\"design_import_duplicates\""))
+        val keys = listOf("design_import_thumbnails", "design_import_duplicates")
+        for (key in keys) {
+            assertTrue("共享资源缺少 $key", design.contains("name=\"$key\""))
+        }
 
         val settings = File(repoRoot, "feature/settings/src/main/java/com/privateplayer/feature/settings/SettingsScreen.kt").readText()
-        val wifi = File(repoRoot, "feature/importer/src/main/java/com/privateplayer/feature/importer/WifiImportSheet.kt").readText()
-        for (key in listOf("design_import_thumbnails", "design_import_duplicates")) {
+        for (key in keys) {
             assertTrue("设置页未引用共享资源 $key", key in settings)
-            assertTrue("Wi-Fi 面板未引用共享资源 $key", key in wifi)
         }
-        // 两个模块不得再各自定义同名开关文案。
-        val settingsRes = File(repoRoot, "feature/settings/src/main/res/values/strings.xml").readText()
-        val wifiRes = File(repoRoot, "feature/importer/src/main/res/values/strings.xml").readText()
-        assertTrue("设置页资源重复定义缩略图开关", "导入时生成缩略图" !in settingsRes)
-        assertTrue("Wi-Fi 资源重复定义缩略图开关", "导入时生成缩略图" !in wifiRes)
+
+        // 设置页与 Wi-Fi 面板资源不得重复定义开关名称或文案。
+        for ((module, path) in listOf(
+            "设置页" to "feature/settings/src/main/res/values/strings.xml",
+            "Wi-Fi 面板" to "feature/importer/src/main/res/values/strings.xml",
+        )) {
+            val res = File(repoRoot, path).readText()
+            for (key in keys) {
+                assertTrue("$module 资源重复定义 $key", "name=\"$key\"" !in res)
+            }
+            for (label in listOf("导入时生成缩略图", "检测疑似重复视频")) {
+                assertTrue("$module 资源重复定义开关文案“$label”", label !in res)
+            }
+        }
     }
 }

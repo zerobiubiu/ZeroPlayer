@@ -204,7 +204,7 @@ data class GesturePreferences(
 data class DisplayPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val homeSortOption: HomeSortOption = HomeSortOption.NAME_ASC,
-    val homeViewMode: HomeViewMode = HomeViewMode.COMPACT,
+    val homeViewMode: HomeViewMode = HomeViewMode.THUMBNAIL,
 )
 
 /** 隐私与安全偏好。 */

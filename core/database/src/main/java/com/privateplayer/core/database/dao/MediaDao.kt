@@ -10,6 +10,14 @@ import com.privateplayer.core.database.entity.ImportTaskEntity
 import com.privateplayer.core.database.entity.MediaEntity
 import kotlinx.coroutines.flow.Flow
 
+/** 首页子文件夹封面聚合所需的轻量媒体投影，避免读取整行实体。 */
+data class FolderMediaRow(
+    val relativePath: String,
+    val sizeBytes: Long,
+    val thumbnailPath: String?,
+    val sortTime: Long,
+)
+
 /**
  * 媒体表访问。
  *
@@ -54,6 +62,17 @@ interface MediaDao {
         """,
     )
     suspend fun findDirectChildrenRange(prefix: String, prefixEnd: String): List<MediaEntity>
+
+    /** 轻量读取指定目录树下的全部视频元数据，供首页直接子文件夹汇总封面与大小，不扫描磁盘。 */
+    @Query(
+        """
+        SELECT relativePath, sizeBytes, thumbnailPath, COALESCE(lastPlayedAt, addedAt) AS sortTime
+        FROM media
+        WHERE relativePath >= :prefix AND relativePath < :prefixEnd
+        ORDER BY sortTime DESC
+        """,
+    )
+    suspend fun listSubtreePreviewRows(prefix: String, prefixEnd: String): List<FolderMediaRow>
 
     /** 仅观测指定目录的直接子视频记录变更（如播放进度更新），避免触发全目录磁盘 lstat。 */
     @Query(

@@ -4,17 +4,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -34,7 +37,9 @@ import androidx.compose.ui.unit.dp
 import com.privateplayer.core.common.format.formatBytes
 import com.privateplayer.core.design.components.ConfirmDialog
 import com.privateplayer.core.design.components.InlineMessage
+import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
+import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.domain.model.ImportErrorKind
 import com.privateplayer.domain.model.ImportTask
 import com.privateplayer.domain.model.ImportTaskState
@@ -62,7 +67,8 @@ internal fun ImportTasksDialog(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        // 面板底用 surface，任务卡片用 surfaceContainerLow 才能拉开层级。
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         LazyColumn(
             modifier = Modifier
@@ -102,7 +108,8 @@ internal fun ImportTasksDialog(
                         label = { Text(stringResource(R.string.app_import_filter_failed)) },
                     )
                     if (retryableCount > 0) {
-                        TextButton(onClick = onRetryAllFailed, modifier = Modifier.weight(1f)) {
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = onRetryAllFailed) {
                             Text(stringResource(R.string.app_import_retry_all_failed))
                         }
                     }
@@ -171,48 +178,57 @@ private fun ImportTaskRow(
     onDiscardLocal: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(task.displayName, style = MaterialTheme.typography.titleSmall)
-        val failure = task.failureKind
-        val raw = task.errorMessage?.takeIf { it.isNotBlank() }
-        if (failure != null && raw != null) {
-            val summary = stringResource(failure.messageRes)
-            Text(
-                summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-            val detail = failure.diagnostic(raw)
-            if (detail != null && !summary.contains(detail.trim().trimEnd('。', '.'))) {
-                var expanded by remember(task.id, raw) { mutableStateOf(false) }
-                TextButton(onClick = { expanded = !expanded }) { Text(stringResource(R.string.app_task_error_detail)) }
-                if (expanded) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(
+        shape = RoundedCornerShape(Radius.card),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
+            Text(task.displayName, style = MaterialTheme.typography.titleSmall)
+            val failure = task.failureKind
+            val raw = task.errorMessage?.takeIf { it.isNotBlank() }
+            if (failure != null && raw != null) {
+                val summary = stringResource(failure.messageRes)
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                val detail = failure.diagnostic(raw)
+                if (detail != null && !summary.contains(detail.trim().trimEnd('。', '.'))) {
+                    var expanded by remember(task.id, raw) { mutableStateOf(false) }
+                    TextButton(onClick = { expanded = !expanded }) { Text(stringResource(R.string.app_task_error_detail)) }
+                    if (expanded) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Text(
+                    when (task.state) {
+                        ImportTaskState.QUEUED -> stringResource(R.string.app_task_queued)
+                        ImportTaskState.RUNNING -> stringResource(R.string.app_task_running, formatBytes(task.bytesCopied))
+                        ImportTaskState.COMMITTING -> stringResource(R.string.app_task_committing)
+                        ImportTaskState.COMPLETED -> stringResource(R.string.app_task_completed)
+                        ImportTaskState.CANCELED -> stringResource(R.string.app_task_canceled)
+                        ImportTaskState.FAILED -> stringResource(R.string.app_task_failed)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (raw != null) Text(raw, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        } else {
-            Text(
-                when (task.state) {
-                    ImportTaskState.QUEUED -> stringResource(R.string.app_task_queued)
-                    ImportTaskState.RUNNING -> stringResource(R.string.app_task_running, formatBytes(task.bytesCopied))
-                    ImportTaskState.COMMITTING -> stringResource(R.string.app_task_committing)
-                    ImportTaskState.COMPLETED -> stringResource(R.string.app_task_completed)
-                    ImportTaskState.CANCELED -> stringResource(R.string.app_task_canceled)
-                    ImportTaskState.FAILED -> stringResource(R.string.app_task_failed)
-                },
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (raw != null) Text(raw, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (task.state.isActive) {
-            val progress = task.progress
-            if (progress == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-        }
-        Row {
-            if (task.state.isActive) TextButton(onClick = { onCancel(task.id) }) { Text(stringResource(R.string.app_task_cancel)) }
-            if (failure?.canRetry == true) TextButton(onClick = { onRetry(task.id) }) { Text(stringResource(R.string.app_task_retry)) }
-            if (task.state == ImportTaskState.COMPLETED) TextButton(onClick = { onRemove(task.id) }) { Text(stringResource(R.string.app_task_remove)) }
-            if (task.canDiscardLocal) DiscardLocalTaskButton(task, onDiscardLocal)
+            if (task.state.isActive) {
+                val progress = task.progress
+                if (progress == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            }
+            Row {
+                if (task.state.isActive) TextButton(onClick = { onCancel(task.id) }) { Text(stringResource(R.string.app_task_cancel)) }
+                if (failure?.canRetry == true) TextButton(onClick = { onRetry(task.id) }) { Text(stringResource(R.string.app_task_retry)) }
+                if (task.state == ImportTaskState.COMPLETED) TextButton(onClick = { onRemove(task.id) }) { Text(stringResource(R.string.app_task_remove)) }
+                if (task.canDiscardLocal) DiscardLocalTaskButton(task, onDiscardLocal)
+            }
         }
     }
 }
@@ -246,8 +262,11 @@ internal fun ExportProgressDialog(state: FileTransferState, onCancel: () -> Unit
         onDismissRequest = {},
         title = { Text(stringResource(R.string.app_exporting_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.app_exporting_progress, formatBytes(state.copied), formatBytes(state.total)))
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                Text(
+                    stringResource(R.string.app_exporting_progress, formatBytes(state.copied), formatBytes(state.total)),
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                )
                 if (state.total > 0L) {
                     LinearProgressIndicator(
                         progress = { (state.copied.toFloat() / state.total).coerceIn(0f, 1f) },

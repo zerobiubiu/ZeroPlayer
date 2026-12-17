@@ -12,6 +12,13 @@ import com.privateplayer.domain.model.Playlist
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+/** 首页直接子文件夹的媒体摘要（视频数、总大小、最多两张封面缩略图路径）。 */
+data class FolderPreviewSummary(
+    val videoCount: Int,
+    val totalVideoBytes: Long,
+    val coverThumbnailPaths: List<String>,
+)
+
 /** 媒体读取与变更。所有变更同时保证磁盘文件与数据库记录一致。 */
 interface MediaRepository {
 
@@ -55,6 +62,9 @@ interface MediaRepository {
 
     /** 清除全部播放进度与续播记录，保留视频文件本体。 */
     suspend fun clearAllPlaybackProgress(): OperationOutcome = OperationOutcome.Success
+
+    /** 按直接子文件夹相对路径（如 "旅行" 或 "旅行/2026"）返回其子树内视频摘要。 */
+    suspend fun listDirectFolderPreviews(parentDirectory: String): Map<String, FolderPreviewSummary> = emptyMap()
 }
 
 interface FolderRepository {

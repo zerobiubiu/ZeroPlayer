@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -60,15 +62,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatBytes
@@ -81,15 +96,21 @@ import com.privateplayer.core.design.components.SettingsDropdownRow
 import com.privateplayer.core.design.components.SubtitleAppearanceActions
 import com.privateplayer.core.design.components.SubtitleAppearanceControls
 import com.privateplayer.core.design.components.SwitchRow
+import com.privateplayer.core.design.theme.Obsidian
+import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.domain.model.AppLockTimeout
 import com.privateplayer.domain.model.HardwareDecoderMode
 import com.privateplayer.domain.model.LeavePlayerAction
 import com.privateplayer.domain.model.PlayMode
 import com.privateplayer.domain.model.PlaybackProgressMode
-import com.privateplayer.domain.model.PlaybackSpeedLimits
 import com.privateplayer.domain.model.PlayerOrientationMode
 import com.privateplayer.core.design.R as DesignR
+import com.privateplayer.domain.model.SubtitleBackground
+import com.privateplayer.domain.model.SubtitleFont
+import com.privateplayer.domain.model.SubtitleFontStyle
+import com.privateplayer.domain.model.SubtitlePreferences
+import com.privateplayer.domain.model.SubtitleTextColor
 import com.privateplayer.domain.model.ThemeMode
 import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.model.VideoAspect
@@ -116,17 +137,29 @@ enum class SettingsSection(
     companion object {
         internal val groups = listOf(
             R.string.settings_group_watch to listOf(PLAYBACK, SUBTITLE, GESTURE),
-            R.string.settings_group_files to listOf(IMPORT, STORAGE),
-            R.string.settings_group_app to listOf(APPEARANCE, PRIVACY, ABOUT),
+            R.string.settings_group_files to listOf(STORAGE),
+            R.string.settings_group_app to listOf(PRIVACY, ABOUT),
         )
 
         fun fromId(id: String?): SettingsSection? = when (id) {
-            "display" -> APPEARANCE
-            "data" -> STORAGE
+            "import", "data" -> STORAGE
+            "appearance", "display" -> PLAYBACK
             else -> entries.firstOrNull { it.id == id }
         }
     }
 }
+
+/** 倍速档位预设，覆盖慢放、常规与快速播放；点击即写入，不再手输。 */
+private val DEFAULT_SPEED_PRESETS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
+
+/** 字幕延时微调步长预设（毫秒）。 */
+private val SUBTITLE_DELAY_STEP_PRESETS = listOf(50, 100, 200, 250, 500, 1000)
+
+/** 双击快进/快退秒数预设。 */
+private val SEEK_STEP_PRESETS = listOf(5, 10, 15, 30, 60)
+
+/** 长按临时倍速预设。 */
+private val LONG_PRESS_SPEED_PRESETS = listOf(1.5f, 2.0f, 2.5f, 3.0f, 4.0f)
 
 /** 一级设置页：按类型分组的入口列表。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,6 +169,7 @@ fun SettingsHubScreen(
     modifier: Modifier = Modifier,
     selectedSection: SettingsSection? = null,
     viewModel: SettingsViewModel = hiltViewModel(),
+    onBack: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -155,6 +189,7 @@ fun SettingsHubScreen(
         topBar = {
             AppTopBar(
                 title = stringResource(R.string.settings_title),
+                onBack = onBack,
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -176,6 +211,19 @@ fun SettingsHubScreen(
                 SettingsSection.groups.forEach { (heading, sections) ->
                     item(key = heading) {
                         SettingSection(title = stringResource(heading)) {
+                            if (heading == R.string.settings_group_app) {
+                                SettingsDropdownRow(
+                                    title = stringResource(R.string.settings_theme_mode),
+                                    value = state.settings.display.themeMode,
+                                    options = ThemeMode.entries,
+                                    labelRes = ThemeMode::labelRes,
+                                    onSelect = viewModel::setTheme,
+                                )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.padding(horizontal = Spacing.lg),
+                                )
+                            }
                             sections.forEach { section ->
                                 SettingsEntryRow(
                                     section = section,
@@ -372,13 +420,12 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
     }
     SettingSection(title = stringResource(R.string.settings_playback_params)) {
         Column {
-            NumericSettingRow(
+            PresetChipsSettingRow(
                 title = stringResource(R.string.settings_default_speed),
-                initialValue = playback.defaultSpeed.toString(),
-                unit = stringResource(R.string.settings_unit_times),
-                minimum = PlaybackSpeedLimits.MIN.toDouble(), maximum = PlaybackSpeedLimits.MAX.toDouble(),
-                rangeLabel = stringResource(R.string.settings_range_speed, PlaybackSpeedLimits.MIN.toString(), PlaybackSpeedLimits.MAX.toInt()), integerOnly = false,
-                onCommit = { viewModel.setDefaultSpeed(it.toFloat()) },
+                value = playback.defaultSpeed,
+                presets = DEFAULT_SPEED_PRESETS,
+                label = { stringResource(R.string.settings_detail_speed_format, formatSpeedValue(it)) },
+                onSelect = viewModel::setDefaultSpeed,
             )
             SettingsDropdownRow(
                 title = stringResource(R.string.settings_default_aspect),
@@ -419,6 +466,14 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
 @Composable
 private fun SubtitleSettings(state: SettingsUiState, viewModel: SettingsViewModel) {
     val subtitle = state.settings.subtitle
+    val previewOverride = remember { mutableStateOf<SubtitlePreferences?>(null) }
+    LaunchedEffect(subtitle) { previewOverride.value = null }
+    SubtitlePreview(
+        prefs = previewOverride.value ?: subtitle,
+        modifier = Modifier
+            .padding(horizontal = Spacing.screenHorizontal)
+            .padding(top = Spacing.lg),
+    )
     SettingSection(title = stringResource(R.string.settings_subtitle_style)) {
         SubtitleAppearanceControls(subtitle, remember(viewModel) {
             SubtitleAppearanceActions(
@@ -429,29 +484,102 @@ private fun SubtitleSettings(state: SettingsUiState, viewModel: SettingsViewMode
                 background = viewModel::setSubtitleBackground,
                 verticalOffset = viewModel::setSubtitleVerticalOffset,
                 overrideAss = viewModel::setSubtitleOverrideAss,
+                preview = { previewOverride.value = it },
                 outlineWidth = viewModel::setSubtitleOutlineWidth,
                 shadowEnabled = viewModel::setSubtitleShadowEnabled,
             )
-        }) {
-            NumericSettingRow(
-                title = stringResource(DesignR.string.design_subtitle_size),
-                initialValue = (subtitle.fontSizeScale * 100).roundToInt().toString(),
-                unit = stringResource(R.string.settings_unit_percent),
-                minimum = 60.0, maximum = 200.0,
-                rangeLabel = stringResource(R.string.settings_range_percent_60_200), integerOnly = true,
-                onCommit = { viewModel.setSubtitleFontScale((it / 100).toFloat()) },
-            )
-        }
+        })
     }
     SettingSection(title = stringResource(R.string.settings_subtitle_sync)) {
         Column {
-            NumericSettingRow(
+            PresetChipsSettingRow(
                 title = stringResource(R.string.settings_subtitle_delay_step),
-                initialValue = subtitle.delayStepMs.toString(),
-                unit = stringResource(R.string.settings_unit_ms),
-                minimum = 50.0, maximum = 1000.0,
-                rangeLabel = stringResource(R.string.settings_range_ms_50_1000), integerOnly = true,
-                onCommit = { viewModel.setSubtitleDelayStep(it.toInt()) },
+                value = subtitle.delayStepMs,
+                presets = SUBTITLE_DELAY_STEP_PRESETS,
+                label = { stringResource(R.string.settings_preset_ms_format, it) },
+                onSelect = viewModel::setSubtitleDelayStep,
+            )
+        }
+    }
+}
+
+/** 字幕外观实时预览：深底画面内按实际样式与上下位置绘制一行示例字幕。 */
+@Composable
+private fun SubtitlePreview(
+    prefs: SubtitlePreferences,
+    modifier: Modifier = Modifier,
+) {
+    val sample = stringResource(R.string.settings_subtitle_preview_sample)
+    val previewHeight = 104.dp
+    val textColor = when (prefs.textColor) {
+        SubtitleTextColor.WHITE -> Color.White
+        SubtitleTextColor.YELLOW -> Color(0xFFFFFF00)
+        SubtitleTextColor.CYAN -> Color(0xFF00FFFF)
+    }
+    val subtitleBackground = when (prefs.background) {
+        SubtitleBackground.NONE -> Color.Transparent
+        SubtitleBackground.SEMI_TRANSPARENT -> Color.Black.copy(alpha = 0.5f)
+        SubtitleBackground.SOLID -> Color.Black
+        SubtitleBackground.NAVY -> Color(0xFF14284B)
+    }
+    val fontFamily = when (prefs.font) {
+        SubtitleFont.DEFAULT -> FontFamily.SansSerif
+        SubtitleFont.SERIF -> FontFamily.Serif
+        SubtitleFont.MONOSPACE -> FontFamily.Monospace
+    }
+    val bold = prefs.fontStyle == SubtitleFontStyle.BOLD || prefs.fontStyle == SubtitleFontStyle.BOLD_ITALIC
+    val italic = prefs.fontStyle == SubtitleFontStyle.ITALIC || prefs.fontStyle == SubtitleFontStyle.BOLD_ITALIC
+    val bottomPadding = previewHeight * ((12 + prefs.verticalOffsetPercent.coerceIn(-10, 30)) / 100f)
+    val outlineWidth = prefs.outlineWidth.coerceIn(0, 6)
+    val outlinePx = with(LocalDensity.current) { (outlineWidth * 0.75f).dp.toPx() }
+    val textStyle = TextStyle(
+        color = textColor,
+        fontFamily = fontFamily,
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+        fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+        fontSize = (15f * prefs.fontSizeScale.coerceIn(0.6f, 2f)).sp,
+        shadow = if (prefs.shadowEnabled) {
+            Shadow(color = Color.Black.copy(alpha = 0.85f), offset = Offset(0f, 2f), blurRadius = 4f)
+        } else {
+            null
+        },
+    )
+    val outlineStyle = textStyle.copy(
+        color = Color.Black,
+        shadow = null,
+        drawStyle = Stroke(width = outlinePx),
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(previewHeight)
+            .clip(RoundedCornerShape(Radius.card))
+            .background(Brush.linearGradient(listOf(Color(0xFF252332), Obsidian, Color(0xFF07060B)))),
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = Spacing.md)
+                .padding(bottom = bottomPadding)
+                .clip(RoundedCornerShape(Radius.preview))
+                .background(subtitleBackground)
+                .padding(horizontal = Spacing.sm, vertical = Spacing.xxs),
+        ) {
+            if (outlineWidth > 0) {
+                Text(
+                    text = sample,
+                    style = outlineStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Text(
+                text = sample,
+                style = textStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
@@ -463,15 +591,16 @@ private fun GestureSettings(state: SettingsUiState, viewModel: SettingsViewModel
     val playback = state.settings.playback
     var showGuide by remember { mutableStateOf(false) }
     SettingSection(title = stringResource(R.string.settings_gesture_double_tap)) {
-            NumericSettingRow(
+        Column {
+            PresetChipsSettingRow(
                 title = stringResource(R.string.settings_seek_step),
-                initialValue = playback.seekStepSeconds.toString(),
-                unit = stringResource(R.string.settings_unit_seconds),
-                minimum = 5.0, maximum = 60.0,
-                rangeLabel = stringResource(R.string.settings_range_seconds_5_60), integerOnly = true,
-                onCommit = { viewModel.setSeekStep(it.toInt()) },
+                value = playback.seekStepSeconds,
+                presets = SEEK_STEP_PRESETS,
+                label = { stringResource(R.string.settings_preset_seconds_format, it) },
+                onSelect = viewModel::setSeekStep,
             )
-        SettingsNote(stringResource(R.string.settings_gesture_double_tap_zones))
+            SettingsNote(stringResource(R.string.settings_gesture_double_tap_zones))
+        }
     }
     SettingSection(title = stringResource(R.string.settings_gesture_switches)) {
         Column {
@@ -503,14 +632,13 @@ private fun GestureSettings(state: SettingsUiState, viewModel: SettingsViewModel
                 checked = gesture.longPressSpeedEnabled,
                 onCheckedChange = viewModel::setLongPressSpeedGesture,
             )
-            NumericSettingRow(
+            PresetChipsSettingRow(
                 title = stringResource(R.string.settings_long_press_speed),
-                initialValue = playback.longPressSpeed.toString(),
-                unit = stringResource(R.string.settings_unit_times),
-                minimum = PlaybackSpeedLimits.MIN_TEMPORARY.toDouble(), maximum = PlaybackSpeedLimits.MAX.toDouble(),
-                rangeLabel = stringResource(R.string.settings_range_speed, PlaybackSpeedLimits.MIN_TEMPORARY.toString(), PlaybackSpeedLimits.MAX.toInt()), integerOnly = false,
+                value = playback.longPressSpeed,
+                presets = LONG_PRESS_SPEED_PRESETS,
+                label = { stringResource(R.string.settings_detail_speed_format, formatSpeedValue(it)) },
+                onSelect = viewModel::setLongPressSpeed,
                 enabled = gesture.longPressSpeedEnabled,
-                onCommit = { viewModel.setLongPressSpeed(it.toFloat()) },
             )
         }
     }
@@ -656,6 +784,7 @@ private fun StorageSettings(
     onOpenTrash: (() -> Unit)?,
 ) {
     var confirmClearPlayback by remember { mutableStateOf(false) }
+    ImportSettings(state, viewModel)
     SettingSection(title = stringResource(R.string.settings_storage_management)) {
         Column(modifier = Modifier.padding(vertical = Spacing.sm)) {
             InfoRow(
@@ -818,7 +947,7 @@ private fun SettingsNote(text: String) {
 private fun sectionDetail(section: SettingsSection, state: SettingsUiState): String? = when (section) {
     SettingsSection.PLAYBACK -> listOf(
         stringResource(state.settings.playback.progressMode.labelRes),
-        stringResource(R.string.settings_detail_speed_format, state.settings.playback.defaultSpeed.toString()),
+        stringResource(R.string.settings_detail_speed_format, formatSpeedValue(state.settings.playback.defaultSpeed)),
     ).joinToString(" · ")
     SettingsSection.SUBTITLE -> stringResource(R.string.settings_detail_font_scale_format, (state.settings.subtitle.fontSizeScale * 100).roundToInt())
     SettingsSection.GESTURE -> listOf(

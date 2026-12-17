@@ -14,6 +14,7 @@ import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.repository.FileTreeEntry
 import com.privateplayer.domain.repository.FileTreeEntryChangedException
 import com.privateplayer.domain.repository.FileTreeRepository
+import com.privateplayer.domain.repository.FolderPreviewSummary
 import com.privateplayer.domain.repository.MediaFileLocator
 import com.privateplayer.domain.repository.MediaRepository
 import com.privateplayer.domain.repository.SettingsRepository
@@ -41,7 +42,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -59,6 +60,14 @@ data class HomeSearchResult(
     val media: Media,
     val thumbnailFile: File?,
     val parentPath: String,
+    val thumbnailStamp: Long? = null,
+)
+
+/** 首页文件夹叠卡封面数据（所有文件定位与时间戳已在 IO 线程解析完成）。 */
+data class FolderCoverPreview(
+    val videoCount: Int,
+    val totalVideoBytes: Long,
+    val coverFiles: List<Pair<File, Long>>,
 )
 
 /** 当前目录的文件树状态，路径均相对于私有文件树根目录。 */
@@ -66,13 +75,15 @@ data class HomeUiState(
     val currentDirectory: String = "",
     val entries: List<FileTreeEntry> = emptyList(),
     val sortOption: HomeSortOption = HomeSortOption.NAME_ASC,
-    val viewMode: HomeViewMode = HomeViewMode.COMPACT,
+    val viewMode: HomeViewMode = HomeViewMode.THUMBNAIL,
     val searching: Boolean = false,
     val searchQuery: String = "",
     val searchScope: HomeSearchScope = HomeSearchScope.CURRENT,
     val searchType: HomeSearchType = HomeSearchType.ALL,
     val globalResults: List<HomeSearchResult> = emptyList(),
     val thumbnailsByMediaId: Map<Long, File> = emptyMap(),
+    val thumbnailStampsByMediaId: Map<Long, Long> = emptyMap(),
+    val folderPreviewsByPath: Map<String, FolderCoverPreview> = emptyMap(),
     val trashRetention: TrashRetention = TrashRetention.FOURTEEN_DAYS,
     val isLoading: Boolean = true,
     val isWorking: Boolean = false,
@@ -80,12 +91,12 @@ data class HomeUiState(
     val errorReason: String? = null,
 )
 
-/** 计算视频播放进度百分比（0–100）；非视频返回 null，未知时长返回 0。 */
+/** 计算视频播放进度百分比（1–100）；非视频、未知时长或未播放返回 null。 */
 fun videoProgressPercent(entry: FileTreeEntry): Int? {
     if (entry.isDirectory || !entry.isVideo) return null
-    if (entry.durationMs <= 0L || entry.playbackPositionMs <= 0L) return 0
+    if (entry.durationMs <= 0L || entry.playbackPositionMs <= 0L) return null
     if (entry.playbackPositionMs >= entry.durationMs - entry.durationMs / 50) return 100
-    return ((entry.playbackPositionMs * 100.0) / entry.durationMs).roundToInt().coerceIn(0, 100)
+    return ((entry.playbackPositionMs * 100.0) / entry.durationMs).roundToInt().coerceIn(1, 100)
 }
 
 private fun FileTreeEntry.isUnfinished(): Boolean {
@@ -204,17 +215,36 @@ class HomeViewModel @Inject constructor(
         val type: HomeSearchType,
     )
 
+    private var lastDirectoryLoad: DirectoryLoad? = null
+
     private val directoryState = combine(currentDirectory, reload) { path, generation -> path to generation }
         .flatMapLatest { (path, _) ->
-            flow { emitAll(fileTreeRepository.observeDirectory(path)) }
-                .map { entries -> DirectoryLoad(currentDirectory = path, rawEntries = entries, isLoading = false) }
-                .onStart { emit(DirectoryLoad(currentDirectory = path)) }
-                .catch { error ->
-                    if (error is CancellationException) throw error
-                    val errorRes = if (path.isEmpty()) R.string.home_error_root else R.string.home_error_directory
-                    emit(DirectoryLoad(currentDirectory = path, isLoading = false, errorRes = errorRes, errorReason = error.localizedMessage))
+            val previous = lastDirectoryLoad
+            flow {
+                if (previous == null) {
+                    // 冷启动首次加载才显示全屏加载态。
+                    emit(DirectoryLoad(currentDirectory = path))
+                } else if (previous.currentDirectory != path || previous.errorRes != null) {
+                    // 已加载过数据时切换目录保留当前列表，等待新目录内容到达，避免清屏闪烁。
+                    emit(
+                        previous.copy(
+                            currentDirectory = path,
+                            errorRes = null,
+                            errorReason = null,
+                        ),
+                    )
                 }
+                emitAll(
+                    fileTreeRepository.observeDirectory(path)
+                        .map { entries -> DirectoryLoad(currentDirectory = path, rawEntries = entries, isLoading = false) },
+                )
+            }.catch { error ->
+                if (error is CancellationException) throw error
+                val errorRes = if (path.isEmpty()) R.string.home_error_root else R.string.home_error_directory
+                emit(DirectoryLoad(currentDirectory = path, isLoading = false, errorRes = errorRes, errorReason = error.localizedMessage))
+            }
         }
+        .onEach { lastDirectoryLoad = it }
         .flowOn(ioDispatcher)
 
     private val queryState = combine(searchQuery, searching, searchScope, searchType) { query, searchingValue, scope, type ->
@@ -258,18 +288,21 @@ class HomeViewModel @Inject constructor(
                             }
                         }
                         .map { media ->
+                            val file = mediaFileLocator.thumbnailFile(media.thumbnailPath)
                             HomeSearchResult(
                                 media = media,
-                                thumbnailFile = mediaFileLocator.thumbnailFile(media.thumbnailPath),
+                                thumbnailFile = file,
                                 parentPath = media.relativePath
                                     .removePrefix("media/")
                                     .substringBeforeLast('/', ""),
+                                thumbnailStamp = file?.lastModified(),
                             )
                         }
                         .toList()
                 }
             }
         }
+        .flowOn(ioDispatcher)
 
     val uiState: StateFlow<HomeUiState> = combine(
         directoryUi,
@@ -277,22 +310,50 @@ class HomeViewModel @Inject constructor(
         globalResultsFlow,
     ) { directory, isWorking, globalResults ->
         val trimmed = directory.query.query.trim()
-        val filtered = if (trimmed.isEmpty()) {
+        val nameFiltered = if (trimmed.isEmpty()) {
             directory.load.rawEntries
         } else {
             directory.load.rawEntries.filter { it.name.contains(trimmed, ignoreCase = true) }
-        }.filter { entry ->
-            when (directory.query.type) {
-                HomeSearchType.ALL -> true
-                HomeSearchType.VIDEO -> entry.isVideo
-                HomeSearchType.UNWATCHED -> entry.isUnfinished()
-                HomeSearchType.FAVORITE -> entry.isFavorite
+        }
+        // 搜索类型筛选仅在搜索态生效，非搜索态始终展示全部目录项，防止遗留幽灵过滤。
+        val filtered = if (!directory.query.searching) {
+            nameFiltered
+        } else {
+            nameFiltered.filter { entry ->
+                when (directory.query.type) {
+                    HomeSearchType.ALL -> true
+                    HomeSearchType.VIDEO -> entry.isVideo
+                    HomeSearchType.UNWATCHED -> entry.isUnfinished()
+                    HomeSearchType.FAVORITE -> entry.isFavorite
+                }
             }
         }
         val sorted = filtered.sortedWith(comparatorFor(directory.preferences.sort))
         val thumbnails = sorted.mapNotNull { entry ->
             entry.mediaId?.let { id -> mediaFileLocator.thumbnailFile(entry.thumbnailPath)?.let { id to it } }
         }.toMap()
+        val thumbnailStamps = thumbnails.mapValues { (_, file) -> file.lastModified() }
+        // 仅当界面存在子文件夹时才查询封面聚合；局部查询失败不阻塞主列表加载。
+        val folderPreviews: Map<String, FolderCoverPreview> = if (sorted.any { it.isDirectory }) {
+            val summaries: Map<String, FolderPreviewSummary> = try {
+                mediaRepository.listDirectFolderPreviews(directory.load.currentDirectory)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyMap()
+            }
+            summaries.filterValues { it.videoCount > 0 }.mapValues { (_, summary) ->
+                FolderCoverPreview(
+                    videoCount = summary.videoCount,
+                    totalVideoBytes = summary.totalVideoBytes,
+                    coverFiles = summary.coverThumbnailPaths.mapNotNull { path ->
+                        mediaFileLocator.thumbnailFile(path)?.let { file -> file to file.lastModified() }
+                    },
+                )
+            }
+        } else {
+            emptyMap()
+        }
         HomeUiState(
             currentDirectory = directory.load.currentDirectory,
             entries = sorted,
@@ -304,13 +365,17 @@ class HomeViewModel @Inject constructor(
             searchType = directory.query.type,
             globalResults = globalResults,
             thumbnailsByMediaId = thumbnails,
+            thumbnailStampsByMediaId = thumbnailStamps,
+            folderPreviewsByPath = folderPreviews,
             trashRetention = directory.preferences.retention,
             isLoading = directory.load.isLoading,
             isWorking = isWorking,
             errorRes = directory.load.errorRes,
             errorReason = directory.load.errorReason,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+    }
+        .flowOn(ioDispatcher)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     private fun persistState() {
         savedStateHandle[KEY_DIRECTORY] = currentDirectory.value
@@ -323,6 +388,8 @@ class HomeViewModel @Inject constructor(
     fun openDirectory(path: String) {
         searchQuery.value = ""
         searching.value = false
+        searchScope.value = HomeSearchScope.CURRENT
+        searchType.value = HomeSearchType.ALL
         currentDirectory.value = path
         persistState()
     }
@@ -332,6 +399,8 @@ class HomeViewModel @Inject constructor(
         if (path.isNotEmpty()) {
             searchQuery.value = ""
             searching.value = false
+            searchScope.value = HomeSearchScope.CURRENT
+            searchType.value = HomeSearchType.ALL
             currentDirectory.value = path.substringBeforeLast('/', "")
             persistState()
         }
@@ -347,7 +416,11 @@ class HomeViewModel @Inject constructor(
 
     fun setSearching(value: Boolean) {
         searching.value = value
-        if (!value) searchQuery.value = ""
+        if (!value) {
+            searchQuery.value = ""
+            searchScope.value = HomeSearchScope.CURRENT
+            searchType.value = HomeSearchType.ALL
+        }
         persistState()
     }
 

@@ -51,7 +51,7 @@ class PreferencesSettingsRepositoryTest {
             val initial = repository.observeSettings().first()
             assertEquals(HomeSortOption.NAME_ASC, initial.display.homeSortOption)
             assertFalse(initial.playback.fastSeekEnabled)
-            assertEquals(HomeViewMode.COMPACT, initial.display.homeViewMode)
+            assertEquals(HomeViewMode.THUMBNAIL, initial.display.homeViewMode)
             assertEquals(PlayerOrientationMode.AUTO, initial.playback.orientationMode)
             assertEquals(LeavePlayerAction.BACKGROUND_AUDIO, initial.playback.leaveAction)
             assertFalse(initial.privacy.blockScreenshots)

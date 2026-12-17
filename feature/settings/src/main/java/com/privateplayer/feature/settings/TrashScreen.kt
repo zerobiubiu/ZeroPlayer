@@ -22,13 +22,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,12 +58,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -69,10 +74,13 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatBytes
 import com.privateplayer.core.common.format.formatDateTime
+import com.privateplayer.core.design.components.ActionSheet
 import com.privateplayer.core.design.components.AppTopBar
 import com.privateplayer.core.design.components.ConfirmDialog
 import com.privateplayer.core.design.components.EmptyState
 import com.privateplayer.core.design.components.SelectionTopBar
+import com.privateplayer.core.design.components.SheetAction
+import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.domain.model.TrashEntry
@@ -96,6 +104,7 @@ fun TrashScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val messageText = state.messageRes?.let { stringResource(it, *state.messageArgs.toTypedArray()) }
+    var actionTarget by remember { mutableStateOf<TrashEntry?>(null) }
     var deleteTarget by remember { mutableStateOf<TrashEntry?>(null) }
     var confirmEmpty by remember { mutableStateOf(false) }
     var confirmBatchDelete by remember { mutableStateOf(false) }
@@ -254,8 +263,7 @@ fun TrashScreen(
                             enabled = !state.working,
                             onToggleSelect = { toggleSelection(entry) },
                             onLongPress = { enterSelection(entry) },
-                            onRestore = { viewModel.restore(entry) },
-                            onDelete = { deleteTarget = entry },
+                            onOpenActions = { actionTarget = entry },
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                     }
@@ -264,6 +272,33 @@ fun TrashScreen(
         }
     }
 
+    actionTarget?.let { entry ->
+        ActionSheet(
+            title = entry.name,
+            actions = listOf(
+                SheetAction(
+                    label = stringResource(R.string.trash_restore),
+                    icon = Icons.Outlined.RestoreFromTrash,
+                    onClick = {
+                        actionTarget = null
+                        viewModel.restore(entry)
+                    },
+                    enabled = !state.working,
+                ),
+                SheetAction(
+                    label = stringResource(R.string.trash_delete_forever),
+                    icon = Icons.Outlined.DeleteForever,
+                    onClick = {
+                        actionTarget = null
+                        deleteTarget = entry
+                    },
+                    destructive = true,
+                    enabled = !state.working,
+                ),
+            ),
+            onDismiss = { actionTarget = null },
+        )
+    }
     deleteTarget?.let { entry ->
         ConfirmDialog(
             title = stringResource(R.string.trash_delete_title),
@@ -360,8 +395,7 @@ private fun TrashRow(
     enabled: Boolean,
     onToggleSelect: () -> Unit,
     onLongPress: () -> Unit,
-    onRestore: () -> Unit,
-    onDelete: () -> Unit,
+    onOpenActions: () -> Unit,
 ) {
     val remainingDays = remainingRetentionDays(entry.deletedAt, retention)
     val retentionHint = when {
@@ -382,93 +416,88 @@ private fun TrashRow(
     }
     val contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
     val supportingColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val isVideo = !entry.isDirectory && isVideoFileName(entry.name)
     val entryIcon: ImageVector = when {
         entry.isDirectory -> Icons.Outlined.Folder
-        isVideoFileName(entry.name) -> Icons.Outlined.Movie
+        isVideo -> Icons.Outlined.Movie
         else -> Icons.Outlined.Description
     }
-    val restoreDescription = stringResource(R.string.trash_restore_item, entry.name)
-    val deleteDescription = stringResource(R.string.trash_delete_item, entry.name)
     val clickLabel = if (selectionMode) {
         stringResource(
             if (selected) R.string.trash_deselect_item else R.string.trash_select_item,
             entry.name,
         )
     } else {
-        null
+        stringResource(R.string.trash_item_actions, entry.name)
     }
     val longClickLabel = stringResource(R.string.trash_select_item, entry.name)
 
-    Column(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         modifier = Modifier
             .fillMaxWidth()
             .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
             .semantics { this.selected = selected }
             .combinedClickable(
                 enabled = enabled,
-                role = if (selectionMode) Role.Checkbox else null,
+                role = if (selectionMode) Role.Checkbox else Role.Button,
                 onClickLabel = clickLabel,
                 onLongClickLabel = longClickLabel,
-                onClick = { if (selectionMode) onToggleSelect() },
+                onClick = { if (selectionMode) onToggleSelect() else onOpenActions() },
                 onLongClick = onLongPress,
             )
             .padding(horizontal = Spacing.screenHorizontal, vertical = Spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        if (selectionMode) {
+            Icon(
+                imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else supportingColor,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(width = 48.dp, height = 32.dp)
+                .clip(RoundedCornerShape(Radius.preview))
+                .then(
+                    if (isVideo) {
+                        Modifier.background(Brush.linearGradient(listOf(Color(0xFF34304F), Color(0xFF171521))))
+                    } else {
+                        Modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    },
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            if (selectionMode) {
-                Icon(
-                    imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
-                    contentDescription = null,
-                    tint = if (selected) MaterialTheme.colorScheme.primary else supportingColor,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
             Icon(
                 imageVector = entryIcon,
                 contentDescription = null,
-                tint = supportingColor,
-                modifier = Modifier.size(24.dp),
+                tint = if (isVideo) Color.White.copy(alpha = 0.86f) else supportingColor,
+                modifier = Modifier.size(20.dp),
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = contentColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall.tabular(),
-                    color = supportingColor,
-                )
-            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = contentColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = supportingColor,
+            )
         }
         if (!selectionMode) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(
-                    onClick = onRestore,
-                    enabled = enabled,
-                    modifier = Modifier.semantics { contentDescription = restoreDescription },
-                ) { Text(stringResource(R.string.trash_restore)) }
-                TextButton(
-                    onClick = onDelete,
-                    enabled = enabled,
-                    modifier = Modifier.semantics { contentDescription = deleteDescription },
-                ) {
-                    Text(
-                        text = stringResource(R.string.trash_delete_forever),
-                        color = MaterialTheme.colorScheme.error.copy(alpha = if (enabled) 1f else 0.38f),
-                    )
-                }
-            }
+            Icon(
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = null,
+                tint = supportingColor,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }

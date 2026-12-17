@@ -23,6 +23,7 @@ import com.privateplayer.domain.model.VideoAspect
 import com.privateplayer.domain.repository.FileTreeEntry
 import com.privateplayer.domain.repository.FileTreeEntryChangedException
 import com.privateplayer.domain.repository.FileTreeRepository
+import com.privateplayer.domain.repository.FolderPreviewSummary
 import com.privateplayer.domain.repository.MediaFileLocator
 import com.privateplayer.domain.repository.MediaRepository
 import com.privateplayer.domain.repository.SettingsRepository
@@ -466,9 +467,135 @@ class HomeViewModelTest {
     fun `视频播放进度百分比正确计算`() {
         assertEquals(null, videoProgressPercent(directory("文件夹")))
         assertEquals(null, videoProgressPercent(file("文档.txt")))
-        assertEquals(0, videoProgressPercent(file("未看.mp4", video = true, durationMs = 100_000, playbackPositionMs = 0)))
+        assertEquals(null, videoProgressPercent(file("未看.mp4", video = true, durationMs = 100_000, playbackPositionMs = 0)))
         assertEquals(50, videoProgressPercent(file("一半.mp4", video = true, durationMs = 100_000, playbackPositionMs = 50_000)))
         assertEquals(100, videoProgressPercent(file("接近结束.mp4", video = true, durationMs = 100_000, playbackPositionMs = 98_500)))
+    }
+
+    @Test
+    fun `未播放或未知时长视频不显示进度百分比`() {
+        assertEquals(null, videoProgressPercent(file("未知时长.mp4", video = true, durationMs = 0, playbackPositionMs = 5_000)))
+        assertEquals(null, videoProgressPercent(file("未知时长未播.mp4", video = true, durationMs = 0, playbackPositionMs = 0)))
+        assertEquals(1, videoProgressPercent(file("刚开始.mp4", video = true, durationMs = 100_000, playbackPositionMs = 100)))
+        assertEquals(100, videoProgressPercent(file("接近结束.mp4", video = true, durationMs = 100_000, playbackPositionMs = 99_000)))
+    }
+
+    @Test
+    fun `退出搜索与切换目录后自动复位搜索范围与类型`() = runTest(dispatcher) {
+        val repository = FakeFileTreeRepository().apply {
+            directories[""] = listOf(directory("子目录"), file("视频.mp4", video = true), file("说明.txt"))
+            directories["子目录"] = listOf(file("子目录/子视频.mp4", video = true))
+        }
+        val model = homeViewModel(repository, dispatcher = dispatcher)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.uiState.collect {} }
+        runCurrent()
+
+        model.setSearching(true)
+        model.setSearchScope(HomeSearchScope.GLOBAL)
+        model.setSearchType(HomeSearchType.VIDEO)
+        runCurrent()
+        assertEquals(listOf("视频.mp4"), model.uiState.value.entries.map { it.name })
+
+        model.setSearching(false)
+        runCurrent()
+        assertEquals(HomeSearchScope.CURRENT, model.uiState.value.searchScope)
+        assertEquals(HomeSearchType.ALL, model.uiState.value.searchType)
+        assertEquals(setOf("子目录", "视频.mp4", "说明.txt"), model.uiState.value.entries.map { it.name }.toSet())
+
+        model.setSearchScope(HomeSearchScope.GLOBAL)
+        model.setSearchType(HomeSearchType.FAVORITE)
+        model.openDirectory("子目录")
+        runCurrent()
+        assertEquals(HomeSearchScope.CURRENT, model.uiState.value.searchScope)
+        assertEquals(HomeSearchType.ALL, model.uiState.value.searchType)
+        assertEquals(listOf("子视频.mp4"), model.uiState.value.entries.map { it.name })
+
+        model.setSearchScope(HomeSearchScope.GLOBAL)
+        model.setSearchType(HomeSearchType.UNWATCHED)
+        model.navigateUp()
+        runCurrent()
+        assertEquals(HomeSearchScope.CURRENT, model.uiState.value.searchScope)
+        assertEquals(HomeSearchType.ALL, model.uiState.value.searchType)
+        assertTrue(model.uiState.value.entries.any { it.name == "说明.txt" })
+    }
+
+    @Test
+    fun `已加载根目录后进入子目录不闪现清空态加载`() = runTest(dispatcher) {
+        val repository = FakeFileTreeRepository().apply {
+            directories[""] = listOf(directory("子目录"), file("根视频.mp4", video = true))
+            directories["子目录"] = listOf(file("子目录/子视频.mp4", video = true))
+        }
+        val model = homeViewModel(repository, dispatcher = dispatcher)
+        val states = mutableListOf<HomeUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            model.uiState.collect { states += it }
+        }
+        runCurrent()
+        assertEquals(setOf("子目录", "根视频.mp4"), model.uiState.value.entries.map { it.name }.toSet())
+
+        val beforeSwitch = states.size
+        model.openDirectory("子目录")
+        runCurrent()
+
+        val transitions = states.drop(beforeSwitch)
+        assertTrue(transitions.isNotEmpty())
+        assertTrue(transitions.none { it.isLoading })
+        assertTrue(transitions.none { it.entries.isEmpty() })
+        assertEquals("子目录", model.uiState.value.currentDirectory)
+        assertEquals(listOf("子视频.mp4"), model.uiState.value.entries.map { it.name })
+    }
+
+    @Test
+    fun `首页子文件夹封面预览按路径映射`() = runTest(dispatcher) {
+        val repository = FakeFileTreeRepository().apply {
+            directories[""] = listOf(directory("旅行"), file("根视频.mp4", video = true))
+        }
+        val mediaRepo = FakeHomeMediaRepository().apply {
+            folderPreviews["旅行"] = FolderPreviewSummary(
+                videoCount = 3,
+                totalVideoBytes = 4096L,
+                coverThumbnailPaths = listOf("thumbnails/a.jpg", "thumbnails/b.jpg"),
+            )
+        }
+        val coverA = File("covers/a.jpg")
+        val coverB = File("covers/b.jpg")
+        val model = homeViewModel(
+            repository = repository,
+            media = mediaRepo,
+            locator = FakeHomeMediaLocator(
+                mapOf("thumbnails/a.jpg" to coverA, "thumbnails/b.jpg" to coverB),
+            ),
+            dispatcher = dispatcher,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.uiState.collect {} }
+        runCurrent()
+
+        val preview = model.uiState.value.folderPreviewsByPath.getValue("旅行")
+        assertEquals(3, preview.videoCount)
+        assertEquals(4096L, preview.totalVideoBytes)
+        assertEquals(listOf(coverA, coverB), preview.coverFiles.map { it.first })
+        assertEquals(listOf(coverA.lastModified(), coverB.lastModified()), preview.coverFiles.map { it.second })
+        assertEquals(listOf(""), mediaRepo.previewRequests)
+    }
+
+    @Test
+    fun `没有子文件夹时不查询且封面预览为空`() = runTest(dispatcher) {
+        val repository = FakeFileTreeRepository().apply {
+            directories[""] = listOf(file("根视频.mp4", video = true))
+        }
+        val mediaRepo = FakeHomeMediaRepository().apply {
+            folderPreviews["旅行"] = FolderPreviewSummary(
+                videoCount = 1,
+                totalVideoBytes = 1L,
+                coverThumbnailPaths = emptyList(),
+            )
+        }
+        val model = homeViewModel(repository, media = mediaRepo, dispatcher = dispatcher)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.uiState.collect {} }
+        runCurrent()
+
+        assertTrue(model.uiState.value.folderPreviewsByPath.isEmpty())
+        assertTrue(mediaRepo.previewRequests.isEmpty())
     }
 
     @Test
@@ -492,12 +619,13 @@ private fun homeViewModel(
     media: MediaRepository = FakeHomeMediaRepository(),
     trash: TrashRepository = FakeTrashRepository(),
     savedState: SavedStateHandle = SavedStateHandle(),
+    locator: MediaFileLocator = FakeHomeMediaLocator(),
     dispatcher: CoroutineDispatcher,
 ) = HomeViewModel(
     fileTreeRepository = repository,
     mediaRepository = media,
     trashRepository = trash,
-    mediaFileLocator = FakeHomeMediaLocator(),
+    mediaFileLocator = locator,
     settingsRepository = settings,
     playbackStopper = NoOpPlaybackStopper,
     savedStateHandle = savedState,
@@ -594,6 +722,8 @@ private class FakeSettingsRepository : SettingsRepository {
 
 private class FakeHomeMediaRepository : MediaRepository {
     val library = MutableStateFlow<List<Media>>(emptyList())
+    val folderPreviews = mutableMapOf<String, FolderPreviewSummary>()
+    val previewRequests = mutableListOf<String>()
     override fun observeRecentlyAdded(limit: Int): Flow<List<Media>> = flowOf(emptyList())
     override fun observeFavorites(limit: Int): Flow<List<Media>> = flowOf(emptyList())
     override fun observeRecentlyPlayed(limit: Int): Flow<List<Media>> = flowOf(emptyList())
@@ -614,6 +744,10 @@ private class FakeHomeMediaRepository : MediaRepository {
     override suspend fun recordPlayback(mediaId: Long, positionMs: Long, observedDurationMs: Long, watchedMs: Long, playIncrement: Int) = Unit
     override suspend fun setSelectedSubtitleTrack(mediaId: Long, trackId: String?) = Unit
     override suspend fun setSubtitleDelayMs(mediaId: Long, delayMs: Long) = Unit
+    override suspend fun listDirectFolderPreviews(parentDirectory: String): Map<String, FolderPreviewSummary> {
+        previewRequests += parentDirectory
+        return folderPreviews.toMap()
+    }
 }
 
 private class FakeTrashRepository : TrashRepository {
@@ -664,9 +798,11 @@ private class FakeTrashRepository : TrashRepository {
     override suspend fun purgeExpired(retentionDays: Int): Int = 0
 }
 
-private class FakeHomeMediaLocator : MediaFileLocator {
+private class FakeHomeMediaLocator(
+    private val thumbnails: Map<String, File> = emptyMap(),
+) : MediaFileLocator {
     override fun mediaFile(relativePath: String): MediaFileInfo = MediaFileInfo("/private/$relativePath", true, 1L)
-    override fun thumbnailFile(thumbnailPath: String?): File? = null
+    override fun thumbnailFile(thumbnailPath: String?): File? = thumbnailPath?.let { thumbnails[it] }
     override fun subtitlesFor(mediaId: Long): List<com.privateplayer.domain.model.SubtitleFile> = emptyList()
 }
 

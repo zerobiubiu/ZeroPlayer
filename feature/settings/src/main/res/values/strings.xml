@@ -42,19 +42,18 @@
     <string name="settings_default_aspect">默认画面比例</string>
     <string name="settings_seek_step">双击跳转时长</string>
     <string name="settings_long_press_speed">目标倍速</string>
-    <string name="settings_range_speed">%1$s～%2$d 倍</string>
-    <string name="settings_range_seconds_5_60">5～60 的整数秒</string>
     <string name="settings_playback_interaction">播放交互</string>
     <string name="settings_player_orientation">屏幕方向</string>
     <string name="settings_leave_player_action">离开播放页</string>
 
     <!-- 字幕 -->
     <string name="settings_subtitle_style">字幕样式</string>
+    <string name="settings_subtitle_preview_sample">字幕外观实时预览 · Sample Subtitle</string>
     <string name="settings_subtitle_sync">字幕同步</string>
     <string name="settings_subtitle_delay_step">延迟调节步长</string>
     <string name="settings_gesture_hold">长按画面</string>
-    <string name="settings_range_percent_60_200">60～200 的整数百分比</string>
-    <string name="settings_range_ms_50_1000">50～1000 的整数毫秒</string>
+    <string name="settings_preset_ms_format">%1$d ms</string>
+    <string name="settings_preset_seconds_format">%1$d 秒</string>
 
     <!-- 手势 -->
     <string name="settings_gesture_double_tap">双击画面</string>
@@ -129,8 +128,7 @@
     <string name="trash_empty_immediate_retention">当前设为立即永久删除</string>
     <string name="trash_restore">还原</string>
     <string name="trash_delete_forever">彻底删除</string>
-    <string name="trash_restore_item">还原 %1$s</string>
-    <string name="trash_delete_item">彻底删除 %1$s</string>
+    <string name="trash_item_actions">查看 %1$s 的操作</string>
     <string name="trash_select_all">全选</string>
     <string name="trash_deselect_all">取消全选</string>
     <string name="trash_select_item">选择 %1$s</string>
@@ -163,18 +161,10 @@
     <string name="settings_about_licenses_title">第三方许可</string>
     <string name="settings_about_licenses_load_failed">无法读取许可文本。</string>
 
-    <!-- 数值输入与写入反馈 -->
-    <string name="settings_numeric_range_hint">允许范围：%1$s</string>
-    <string name="settings_numeric_invalid_input">请输入%1$s</string>
+    <!-- 保存反馈 -->
     <string name="settings_save_failed">设置保存失败：%1$s</string>
     <string name="settings_operation_failed">操作失败：%1$s</string>
     <string name="settings_unknown_error">未知错误</string>
     <string name="settings_thumbnails_cleared">缩略图缓存已清理</string>
     <string name="settings_temp_cleared">临时文件已清理</string>
-    <string name="settings_numeric_edit_value">编辑%1$s</string>
-    <string name="settings_numeric_confirm">确定</string>
-    <string name="settings_unit_times">×</string>
-    <string name="settings_unit_seconds">秒</string>
-    <string name="settings_unit_percent">%</string>
-    <string name="settings_unit_ms">ms</string>
 </resources>

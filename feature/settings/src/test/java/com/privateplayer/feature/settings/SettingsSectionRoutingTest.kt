@@ -12,17 +12,18 @@ class SettingsSectionRoutingTest {
         assertEquals(
             listOf(
                 listOf("playback", "subtitle", "gesture"),
-                listOf("import", "storage"),
-                listOf("appearance", "privacy", "about"),
+                listOf("storage"),
+                listOf("privacy", "about"),
             ),
             SettingsSection.groups.map { (_, sections) -> sections.map { it.id } },
         )
     }
 
     @Test
-    fun `旧路由重定向到新分组`() {
-        assertEquals(SettingsSection.APPEARANCE, SettingsSection.fromId("display"))
-        assertEquals(SettingsSection.IMPORT, SettingsSection.fromId("import"))
+    fun `旧路由重定向到合并后的分组`() {
+        assertEquals(SettingsSection.PLAYBACK, SettingsSection.fromId("display"))
+        assertEquals(SettingsSection.PLAYBACK, SettingsSection.fromId("appearance"))
+        assertEquals(SettingsSection.STORAGE, SettingsSection.fromId("import"))
         assertEquals(SettingsSection.STORAGE, SettingsSection.fromId("storage"))
         assertEquals(SettingsSection.SUBTITLE, SettingsSection.fromId("subtitle"))
     }
@@ -31,7 +32,6 @@ class SettingsSectionRoutingTest {
     fun `新路由与未知路由解析正确`() {
         assertEquals(SettingsSection.PLAYBACK, SettingsSection.fromId("playback"))
         assertEquals(SettingsSection.GESTURE, SettingsSection.fromId("gesture"))
-        assertEquals(SettingsSection.APPEARANCE, SettingsSection.fromId("appearance"))
         assertEquals(SettingsSection.PRIVACY, SettingsSection.fromId("privacy"))
         assertEquals(SettingsSection.STORAGE, SettingsSection.fromId("data"))
         assertEquals(SettingsSection.ABOUT, SettingsSection.fromId("about"))

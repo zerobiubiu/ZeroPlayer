@@ -124,7 +124,12 @@ fun ErrorState(
         )
         if (!reason.isNullOrBlank() && reason != title) {
             Spacer(Modifier.height(Spacing.sm))
-            Text(reason, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = reason,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         if (onRetry != null || (secondaryActionLabel != null && onSecondaryAction != null)) {
             Spacer(Modifier.height(Spacing.sm))

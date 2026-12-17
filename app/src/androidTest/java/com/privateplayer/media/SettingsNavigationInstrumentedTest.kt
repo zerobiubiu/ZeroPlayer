@@ -11,13 +11,16 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.privateplayer.core.design.R as DesignR
 import com.privateplayer.domain.R as DomainR
+import com.privateplayer.feature.home.R as HomeR
 import com.privateplayer.feature.settings.R as SettingsR
 import org.junit.Rule
 import org.junit.Test
@@ -37,14 +40,15 @@ class SettingsNavigationInstrumentedTest {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
         fun action(@StringRes label: Int) = compose.onNode(hasText(context.getString(label)) and hasClickAction())
+        fun described(@StringRes description: Int) =
+            compose.onNodeWithContentDescription(context.getString(description))
 
         ActivityScenario.launch(MainActivity::class.java).use {
-            val home = action(R.string.app_nav_home)
-            val settings = action(R.string.app_nav_settings)
+            val settingsEntry = described(HomeR.string.home_settings)
+            val back = described(DesignR.string.design_back)
             val playback = action(SettingsR.string.settings_section_playback)
-            home.assertIsSelected()
-            settings.performClick()
-            settings.assertIsSelected()
+            settingsEntry.assertIsDisplayed().performClick()
+            back.assertIsDisplayed()
             playback.assertIsDisplayed().performClick()
             action(SettingsR.string.settings_progress_mode).assertIsDisplayed().performClick()
             val recordOnly = context.getString(DomainR.string.option_progress_record_only)
@@ -54,13 +58,12 @@ class SettingsNavigationInstrumentedTest {
             pressBack()
             playback.assertIsDisplayed()
 
-            home.performClick()
-            home.assertIsSelected()
-            settings.performClick()
+            back.performClick()
+            settingsEntry.assertIsDisplayed().performClick()
             action(SettingsR.string.settings_section_subtitle).assertIsDisplayed().performClick()
             compose.onNodeWithText(context.getString(SettingsR.string.settings_subtitle_style)).assertIsDisplayed()
             pressBack()
-            settings.assertIsSelected()
+            back.assertIsDisplayed()
             playback.assertIsDisplayed()
         }
     }

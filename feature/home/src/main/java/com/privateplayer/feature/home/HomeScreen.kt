@@ -1,11 +1,18 @@
 package com.privateplayer.feature.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,21 +38,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewAgenda
-import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -85,15 +87,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalAccessibilityManager
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,6 +102,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privateplayer.core.common.format.formatBytes
 import com.privateplayer.core.common.format.formatDuration
 import com.privateplayer.core.design.R as DesignR
+import com.privateplayer.core.design.components.ActionSheet
 import com.privateplayer.core.design.components.AppTopBar
 import com.privateplayer.core.design.components.ConfirmDialog
 import com.privateplayer.core.design.components.DeleteDialog
@@ -112,13 +113,15 @@ import com.privateplayer.core.design.components.LoadingState
 import com.privateplayer.core.design.components.MediaThumbnail
 import com.privateplayer.core.design.components.MoveDialog
 import com.privateplayer.core.design.components.NameDialog
+import com.privateplayer.core.design.components.SectionHeader
 import com.privateplayer.core.design.components.SelectionTopBar
+import com.privateplayer.core.design.components.SheetAction
+import com.privateplayer.core.design.components.SheetActionKind
 import com.privateplayer.core.design.theme.Radius
 import com.privateplayer.core.design.theme.Spacing
 import com.privateplayer.core.design.theme.tabular
 import com.privateplayer.domain.model.HomeSortOption
 import com.privateplayer.domain.model.HomeViewMode
-import com.privateplayer.domain.model.Media
 import com.privateplayer.domain.model.TrashRetention
 import com.privateplayer.domain.repository.FileTreeEntry
 import kotlinx.coroutines.delay
@@ -141,19 +144,22 @@ fun HomeScreen(
     openVideoToDetail: Boolean = false,
     onOpenFolderImport: (String) -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingMessage by remember { mutableStateOf<HomeMessage?>(null) }
     var dialog by remember(state.currentDirectory) { mutableStateOf<HomeDialog?>(null) }
-    var openedSwipePath by remember(state.currentDirectory) { mutableStateOf<String?>(null) }
     val selection = rememberSaveable(saver = selectionSaver) { mutableStateMapOf<String, FileTreeEntry>() }
     var selectionDirectory by rememberSaveable { mutableStateOf(state.currentDirectory) }
     val scrollStates = remember { mutableMapOf<String, LazyListState>() }
-    val listState = remember(state.searchScope, state.searching, state.searchQuery) {
-        if (state.searching || state.searchScope == HomeSearchScope.GLOBAL) LazyListState() else
+    val listState = remember(state.currentDirectory, state.searching, state.searchScope, state.searchQuery) {
+        if (state.searching) {
+            LazyListState()
+        } else {
             scrollStates.getOrPut(state.currentDirectory) { LazyListState() }
+        }
     }
     val selectionMode = selection.isNotEmpty()
     val allSelected = state.entries.isNotEmpty() && state.entries.all { selection.containsKey(it.path) }
@@ -174,10 +180,6 @@ fun HomeScreen(
 
     LaunchedEffect(selectionMode) {
         onSelectionModeChange(selectionMode)
-        if (selectionMode) openedSwipePath = null
-    }
-    LaunchedEffect(state.searching) {
-        if (state.searching) openedSwipePath = null
     }
     LaunchedEffect(state.searchScope, state.searchType) {
         if (state.searchScope == HomeSearchScope.GLOBAL && state.searchType == HomeSearchType.VIDEO) {
@@ -298,24 +300,38 @@ fun HomeScreen(
         }
         pendingMessage = null
     }
-    val singleSelection = selection.values.singleOrNull()
     val selectedEntries = selection.values.toList()
+    val topBarContainerColor = lerp(
+        MaterialTheme.colorScheme.surface,
+        MaterialTheme.colorScheme.surfaceContainer,
+        scrollBehavior.state.overlappedFraction.coerceIn(0f, 1f),
+    )
+    val bottomInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
+    val listBottomInset = if (selectionMode) 0.dp else bottomInset
 
     Scaffold(
         modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                snackbarHostState,
+                modifier = if (selectionMode) {
+                    Modifier
+                } else {
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                },
+            )
+        },
         bottomBar = {
-            if (selectionMode) {
+            AnimatedVisibility(
+                visible = selectionMode,
+                enter = fadeIn(tween(160)) + expandVertically(tween(160)),
+                exit = fadeOut(tween(140)) + shrinkVertically(tween(140)),
+            ) {
                 SelectionActionBar(
-                    single = singleSelection,
-                    selectedCount = selection.size,
                     enabled = !state.isWorking,
-                    onAction = ::onFileAction,
                     onBatchMove = { dialog = HomeDialog.BatchMove(selectedEntries) },
-                    onBatchDelete = {
-                        requestBatchDelete(selectedEntries)
-                    },
+                    onBatchDelete = { requestBatchDelete(selectedEntries) },
                 )
             }
         },
@@ -361,18 +377,29 @@ fun HomeScreen(
                         onLocalImport = { onOpenLocalImport(state.currentDirectory) },
                         onFolderImport = { onOpenFolderImport(state.currentDirectory) },
                         onWifiImport = { onOpenWifiImport(state.currentDirectory) },
+                        onOpenSettings = onOpenSettings,
                     )
                 }
-                if (state.searching && !selectionMode) {
-                    SearchFilterBar(
-                        scope = state.searchScope,
-                        type = state.searchType,
-                        onScopeChange = viewModel::setSearchScope,
-                        onTypeChange = viewModel::setSearchType,
-                    )
+                AnimatedVisibility(
+                    visible = state.searching && !selectionMode,
+                    enter = fadeIn(tween(160)) + expandVertically(tween(160)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(140)),
+                ) {
+                    Surface(color = topBarContainerColor, modifier = Modifier.fillMaxWidth()) {
+                        SearchFilterBar(
+                            scope = state.searchScope,
+                            type = state.searchType,
+                            onScopeChange = viewModel::setSearchScope,
+                            onTypeChange = viewModel::setSearchType,
+                        )
+                    }
                 }
-                if (!selectionMode && !state.searching && state.currentDirectory.isNotEmpty()) {
-                    Surface(color = MaterialTheme.colorScheme.surface) {
+                AnimatedVisibility(
+                    visible = !selectionMode && !state.searching && state.currentDirectory.isNotEmpty(),
+                    enter = fadeIn(tween(160)) + expandVertically(tween(160)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(140)),
+                ) {
+                    Surface(color = topBarContainerColor, modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.windowInsetsPadding(
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
@@ -445,7 +472,9 @@ fun HomeScreen(
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(bottom = if (bottomFabInset) Spacing.fabInset else Spacing.xl),
+                            contentPadding = PaddingValues(
+                                bottom = (if (bottomFabInset) Spacing.fabInset else Spacing.xl) + listBottomInset,
+                            ),
                         ) {
                             items(state.globalResults, key = { it.media.id }, contentType = { "global" }) { result ->
                                 GlobalSearchResultRow(
@@ -483,53 +512,90 @@ fun HomeScreen(
                     }
                 }
 
-                else -> LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(bottom = if (bottomFabInset) Spacing.fabInset else Spacing.xl),
-                ) {
-                    items(
-                        items = state.entries,
-                        key = FileTreeEntry::path,
-                        contentType = { if (it.isDirectory) 0 else if (it.isVideo) 1 else 2 },
-                    ) { entry ->
-                        val selected = selection[entry.path]?.let {
-                            it.identity == entry.identity && it.isDirectory == entry.isDirectory
-                        } == true
-                        FileTreeRow(
-                            entry = entry,
-                            enabled = !state.isWorking,
-                            selectionMode = selectionMode,
-                            selected = selected,
-                            viewMode = state.viewMode,
-                            thumbnailFile = entry.mediaId?.let { state.thumbnailsByMediaId[it] },
-                            onToggleSelect = {
-                                if (selected) selection.remove(entry.path) else selection[entry.path] = entry
+                else -> {
+                    val listRows = remember(state.entries) {
+                        val hasFolders = state.entries.any { it.isDirectory }
+                        val hasFiles = state.entries.any { !it.isDirectory }
+                        if (hasFolders && hasFiles) {
+                            buildList<HomeListRow> {
+                                add(HomeListRow.Section(R.string.home_section_folders))
+                                state.entries.filter { it.isDirectory }.forEach { add(HomeListRow.Item(it)) }
+                                add(HomeListRow.Section(R.string.home_section_files))
+                                state.entries.filterNot { it.isDirectory }.forEach { add(HomeListRow.Item(it)) }
+                            }
+                        } else {
+                            state.entries.map(HomeListRow::Item)
+                        }
+                    }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(
+                            bottom = (if (bottomFabInset) Spacing.fabInset else Spacing.xl) + listBottomInset,
+                        ),
+                    ) {
+                        items(
+                            items = listRows,
+                            key = { row ->
+                                when (row) {
+                                    is HomeListRow.Section -> "section-${row.titleRes}"
+                                    is HomeListRow.Item -> row.entry.path
+                                }
                             },
-                            onOpen = {
-                                when {
-                                    entry.isDirectory -> openDirectory(entry.path)
-                                    entry.isVideo -> if (openVideoToDetail) {
-                                        viewModel.resolveVideo(entry, onOpenMedia)
-                                    } else {
-                                        viewModel.resolveVideo(entry, onPlayMedia)
+                            contentType = { row ->
+                                when (row) {
+                                    is HomeListRow.Section -> "section"
+                                    is HomeListRow.Item -> when {
+                                        row.entry.isDirectory -> 0
+                                        row.entry.isVideo -> 1
+                                        else -> 2
                                     }
-                                    else -> viewModel.showUnsupportedFileMessage(entry)
                                 }
                             },
-                            onQuickDetails = { onFileAction(entry, FileAction.Details) },
-                            onQuickMove = { dialog = HomeDialog.Move(entry) },
-                            onQuickDelete = { requestDelete(entry) },
-                            swipeOpened = openedSwipePath == entry.path,
-                            onSwipeOpenChange = { opened ->
-                                if (opened) {
-                                    openedSwipePath = entry.path
-                                } else if (openedSwipePath == entry.path) {
-                                    openedSwipePath = null
+                        ) { row ->
+                            when (row) {
+                                is HomeListRow.Section -> SectionHeader(
+                                    title = stringResource(row.titleRes),
+                                    modifier = Modifier.padding(top = Spacing.sm, bottom = Spacing.xxs),
+                                )
+
+                                is HomeListRow.Item -> {
+                                    val entry = row.entry
+                                    val selected = selection[entry.path]?.let {
+                                        it.identity == entry.identity && it.isDirectory == entry.isDirectory
+                                    } == true
+                                    FileTreeRow(
+                                        entry = entry,
+                                        enabled = !state.isWorking,
+                                        selectionMode = selectionMode,
+                                        selected = selected,
+                                        onToggleSelect = {
+                                            if (selected) selection.remove(entry.path) else selection[entry.path] = entry
+                                        },
+                                        onOpen = {
+                                            when {
+                                                entry.isDirectory -> openDirectory(entry.path)
+                                                entry.isVideo -> if (openVideoToDetail) {
+                                                    viewModel.resolveVideo(entry, onOpenMedia)
+                                                } else {
+                                                    viewModel.resolveVideo(entry, onPlayMedia)
+                                                }
+                                                else -> viewModel.showUnsupportedFileMessage(entry)
+                                            }
+                                        },
+                                        onAction = ::onFileAction,
+                                        viewMode = state.viewMode,
+                                        thumbnailFile = entry.mediaId?.let { state.thumbnailsByMediaId[it] },
+                                        thumbnailStamp = entry.mediaId?.let { state.thumbnailStampsByMediaId[it] },
+                                        folderPreview = if (entry.isDirectory) {
+                                            state.folderPreviewsByPath[entry.path]
+                                        } else {
+                                            null
+                                        },
+                                    )
                                 }
-                            },
-                            onAction = ::onFileAction,
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -630,6 +696,12 @@ fun HomeScreen(
     }
 }
 
+/** 首页列表行：文件夹与文件混合时按分组头分段展示。 */
+private sealed interface HomeListRow {
+    data class Section(val titleRes: Int) : HomeListRow
+    data class Item(val entry: FileTreeEntry) : HomeListRow
+}
+
 /** 立即永久删除模式下删除不可逆，必须先确认；其余保留策略移入回收站可撤销。 */
 internal fun deleteNeedsConfirmation(retention: TrashRetention): Boolean =
     retention == TrashRetention.IMMEDIATE
@@ -704,12 +776,28 @@ private fun GlobalSearchResultRow(
                 cornerRadius = Radius.preview,
                 durationText = if (media.durationMs > 0L) formatDuration(media.durationMs) else null,
                 progress = media.progress.takeIf { media.hasProgress },
-                modifier = Modifier.width(72.dp).height(40.dp),
+                thumbnailStamp = result.thumbnailStamp,
+                compact = true,
+                modifier = Modifier.width(96.dp).height(54.dp),
             )
         },
-        headlineContent = { Text(media.displayName, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        headlineContent = {
+            Text(
+                text = media.displayName,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         supportingContent = {
-            Text(meta, style = MaterialTheme.typography.bodySmall.tabular(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         },
         trailingContent = if (media.isFavorite) {
             {
@@ -785,10 +873,7 @@ private fun SearchFilterBar(
 
 @Composable
 private fun SelectionActionBar(
-    single: FileTreeEntry?,
-    selectedCount: Int,
     enabled: Boolean,
-    onAction: (FileTreeEntry, FileAction) -> Unit,
     onBatchMove: () -> Unit,
     onBatchDelete: () -> Unit,
 ) {
@@ -802,70 +887,23 @@ private fun SelectionActionBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (single == null) {
-                SelectionActionButton(
-                    label = stringResource(R.string.home_batch_move),
-                    icon = Icons.AutoMirrored.Outlined.DriveFileMove,
-                    enabled = enabled,
-                    onClick = onBatchMove,
-                )
-                SelectionActionButton(
-                    label = stringResource(DesignR.string.design_action_delete),
-                    icon = Icons.Outlined.Delete,
-                    enabled = enabled,
-                    destructive = true,
-                    onClick = onBatchDelete,
-                )
-            } else {
-                if (single.isVideo) {
-                    SelectionActionButton(
-                        label = stringResource(DesignR.string.design_action_details),
-                        icon = Icons.Outlined.Info,
-                        enabled = enabled,
-                        onClick = { onAction(single, FileAction.Details) },
-                    )
-                }
-                SelectionActionButton(
-                    label = stringResource(DesignR.string.design_action_rename),
-                    icon = Icons.Outlined.Edit,
-                    enabled = enabled,
-                    onClick = { onAction(single, FileAction.Rename) },
-                )
-                SelectionActionButton(
-                    label = stringResource(DesignR.string.design_action_move),
-                    icon = Icons.AutoMirrored.Outlined.DriveFileMove,
-                    enabled = enabled,
-                    onClick = { onAction(single, FileAction.Move) },
-                )
-                if (!single.isDirectory) {
-                    SelectionActionButton(
-                        label = stringResource(DesignR.string.design_action_export),
-                        icon = Icons.Outlined.Upload,
-                        enabled = enabled,
-                        onClick = { onAction(single, FileAction.Export) },
-                    )
-                    SelectionActionButton(
-                        label = stringResource(DesignR.string.design_action_share),
-                        icon = Icons.Outlined.Share,
-                        enabled = enabled,
-                        onClick = { onAction(single, FileAction.Share) },
-                    )
-                }
-                SelectionActionButton(
-                    label = stringResource(DesignR.string.design_action_delete),
-                    icon = Icons.Outlined.Delete,
-                    enabled = enabled,
-                    destructive = true,
-                    onClick = {
-                        if (selectedCount == 1) onAction(single, FileAction.Delete) else onBatchDelete()
-                    },
-                )
-            }
+            SelectionActionButton(
+                label = stringResource(R.string.home_batch_move),
+                icon = Icons.AutoMirrored.Outlined.DriveFileMove,
+                enabled = enabled,
+                onClick = onBatchMove,
+            )
+            SelectionActionButton(
+                label = stringResource(R.string.home_batch_delete),
+                icon = Icons.Outlined.Delete,
+                enabled = enabled,
+                destructive = true,
+                onClick = onBatchDelete,
+            )
         }
     }
 }
@@ -899,7 +937,8 @@ private fun SelectionActionButton(
 
 /**
  * 首页顶栏（F-30）：复用 AppTopBar，标题为当前文件夹名（根目录为“文件”），
- * 提供目录内搜索、持久化排序/视图切换、新建文件夹和导入入口。
+ * 提供目录内搜索、一键视图切换、底部排序面板、新建文件夹和导入入口；
+ * 根目录且提供设置回调时在顶栏最右侧显示设置入口。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -921,9 +960,10 @@ private fun HomeTopBar(
     onLocalImport: () -> Unit,
     onFolderImport: () -> Unit,
     onWifiImport: () -> Unit,
+    onOpenSettings: (() -> Unit)?,
 ) {
     var importMenuExpanded by remember { mutableStateOf(false) }
-    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var sortSheetVisible by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val rootLabel = stringResource(R.string.home_title)
     val title = homeTitle(currentDirectory, rootLabel)
@@ -973,59 +1013,31 @@ private fun HomeTopBar(
                 IconButton(onClick = { onToggleSearch(true) }, enabled = enabled) {
                     Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.home_search))
                 }
-                Box {
-                    IconButton(onClick = { sortMenuExpanded = true }, enabled = enabled) {
-                        Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = stringResource(R.string.home_view_sort_title))
-                    }
-                    DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
-                        HomeSortOption.entries.forEach { option ->
-                            val isSelected = option == sortOption
-                            DropdownMenuItem(
-                                text = { Text(stringResource(option.labelRes)) },
-                                modifier = Modifier.semantics { selected = isSelected },
-                                trailingIcon = {
-                                    if (isSelected) {
-                                        Icon(
-                                            Icons.Outlined.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                },
-                                onClick = {
-                                    sortMenuExpanded = false
-                                    onSelectSort(option)
-                                },
-                            )
-                        }
-                        HorizontalDivider()
-                        HomeViewMode.entries.forEach { option ->
-                            val isSelected = option == viewMode
-                            DropdownMenuItem(
-                                text = { Text(stringResource(option.labelRes)) },
-                                leadingIcon = {
-                                    Icon(
-                                        if (option == HomeViewMode.COMPACT) Icons.Outlined.ViewList else Icons.Outlined.ViewAgenda,
-                                        contentDescription = null,
-                                    )
-                                },
-                                modifier = Modifier.semantics { selected = isSelected },
-                                trailingIcon = {
-                                    if (isSelected) {
-                                        Icon(
-                                            Icons.Outlined.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                },
-                                onClick = {
-                                    sortMenuExpanded = false
-                                    onSelectViewMode(option)
-                                },
-                            )
-                        }
-                    }
+                IconButton(
+                    onClick = {
+                        onSelectViewMode(
+                            if (viewMode == HomeViewMode.THUMBNAIL) HomeViewMode.COMPACT else HomeViewMode.THUMBNAIL,
+                        )
+                    },
+                    enabled = enabled,
+                ) {
+                    Icon(
+                        imageVector = if (viewMode == HomeViewMode.THUMBNAIL) {
+                            Icons.AutoMirrored.Outlined.ViewList
+                        } else {
+                            Icons.Outlined.ViewAgenda
+                        },
+                        contentDescription = stringResource(
+                            if (viewMode == HomeViewMode.THUMBNAIL) {
+                                R.string.home_switch_to_compact
+                            } else {
+                                R.string.home_switch_to_thumbnail
+                            },
+                        ),
+                    )
+                }
+                IconButton(onClick = { sortSheetVisible = true }, enabled = enabled) {
+                    Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = stringResource(R.string.home_sort))
                 }
                 Box {
                     IconButton(onClick = { importMenuExpanded = true }, enabled = enabled) {
@@ -1052,8 +1064,31 @@ private fun HomeTopBar(
                     }
                 }
             }
+            if (!searching && currentDirectory.isEmpty() && onOpenSettings != null) {
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.home_settings))
+                }
+            }
         },
     )
+    if (sortSheetVisible) {
+        ActionSheet(
+            title = stringResource(R.string.home_sort),
+            actions = HomeSortOption.entries.map { option ->
+                SheetAction(
+                    label = stringResource(option.labelRes),
+                    icon = Icons.AutoMirrored.Outlined.Sort,
+                    kind = SheetActionKind.SingleChoice,
+                    selected = option == sortOption,
+                    onClick = {
+                        sortSheetVisible = false
+                        onSelectSort(option)
+                    },
+                )
+            },
+            onDismiss = { sortSheetVisible = false },
+        )
+    }
 }
 
 /**

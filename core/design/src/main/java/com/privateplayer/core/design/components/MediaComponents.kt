@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.privateplayer.core.design.theme.PlaceholderPalettes
 import com.privateplayer.core.design.theme.PrismAmber
 import com.privateplayer.core.design.theme.PrismIndigo
@@ -58,6 +59,8 @@ fun MediaThumbnail(
     progress: Float? = null,
     isFavorite: Boolean = false,
     showPlayBadge: Boolean = false,
+    thumbnailStamp: Long? = null,
+    compact: Boolean = false,
 ) {
     val palette = remember(fallbackKey) {
         PlaceholderPalettes[(fallbackKey.hashCode().absoluteValue) % PlaceholderPalettes.size]
@@ -69,10 +72,16 @@ fun MediaThumbnail(
     ) {
         if (thumbnailFile != null) {
             val context = LocalContext.current
-            val request = remember(thumbnailFile.absolutePath, thumbnailFile.lastModified()) {
+            val memoryCacheKey = if (thumbnailStamp != null) {
+                "${thumbnailFile.absolutePath}:$thumbnailStamp"
+            } else {
+                thumbnailFile.absolutePath
+            }
+            val request = remember(thumbnailFile.absolutePath, thumbnailStamp) {
                 ImageRequest.Builder(context)
                     .data(thumbnailFile)
-                    .memoryCacheKey("${thumbnailFile.absolutePath}:${thumbnailFile.lastModified()}")
+                    .memoryCacheKey(memoryCacheKey)
+                    .crossfade(180)
                     .build()
             }
             AsyncImage(
@@ -88,7 +97,7 @@ fun MediaThumbnail(
                 tint = Color.White.copy(alpha = 0.30f),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(36.dp),
+                    .size(if (compact) 22.dp else 36.dp),
             )
         }
 
@@ -116,24 +125,37 @@ fun MediaThumbnail(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(Spacing.xs)
-                    .size(24.dp),
+                    .size(if (compact) 20.dp else 24.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Favorite,
                     contentDescription = stringResource(R.string.design_favorite),
                     tint = PrismAmber,
-                    modifier = Modifier.padding(Spacing.xs),
+                    modifier = Modifier.padding(if (compact) Spacing.xxs else Spacing.xs),
                 )
             }
         }
 
+        val activeProgress = progress?.takeIf { it > 0f }
+
         if (durationText != null) {
+            val badgeRadius = (cornerRadius - 4.dp).coerceAtLeast(4.dp)
+            val badgePadding = if (activeProgress != null) {
+                Modifier.padding(
+                    start = Spacing.xs,
+                    end = Spacing.xs,
+                    top = Spacing.xs,
+                    bottom = Spacing.xs + 3.dp,
+                )
+            } else {
+                Modifier.padding(Spacing.xs)
+            }
             Surface(
                 color = Color.Black.copy(alpha = 0.66f),
-                shape = RoundedCornerShape(Radius.preview),
+                shape = RoundedCornerShape(badgeRadius),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(Spacing.xs),
+                    .then(badgePadding),
             ) {
                 Text(
                     text = durationText,
@@ -144,9 +166,9 @@ fun MediaThumbnail(
             }
         }
 
-        if (progress != null && progress > 0f) {
+        if (activeProgress != null) {
             LinearProgressIndicator(
-                progress = { progress.coerceIn(0f, 1f) },
+                progress = { activeProgress.coerceIn(0f, 1f) },
                 color = PrismIndigo,
                 trackColor = Color.Black.copy(alpha = 0.55f),
                 modifier = Modifier

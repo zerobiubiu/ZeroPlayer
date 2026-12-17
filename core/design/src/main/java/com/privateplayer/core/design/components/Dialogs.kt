@@ -185,12 +185,8 @@ fun ImmersiveSheetWindowEffect() {
                 hide(WindowInsetsCompat.Type.systemBars())
             }
         }
-        onDispose {
-            if (window != null) {
-                WindowCompat.getInsetsController(window, window.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
+        // 销毁时不再恢复系统栏：对话框窗口随关闭消失，由底层播放器统一管理沉浸状态，避免系统栏闪现。
+        onDispose {}
     }
 }
 

@@ -3,7 +3,6 @@ package com.privateplayer.feature.detail
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +35,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Subtitles
@@ -68,8 +65,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -232,6 +227,44 @@ fun MediaDetailScreen(
     }
 
     val fileExists = state.fileInfo?.exists != false
+    val resolutionText = if (media.width > 0 && media.height > 0) {
+        stringResource(R.string.detail_resolution_dimensions, media.width, media.height)
+    } else {
+        null
+    }
+    val durationText = if (media.durationMs > 0L) formatDuration(media.durationMs) else null
+    val videoCodecText = media.videoCodec?.takeIf { it.isNotBlank() }
+    val audioCodecText = media.audioCodec?.takeIf { it.isNotBlank() }
+    val bitrateText = formatBitrate(media.bitrate)
+    val summary = listOfNotNull(
+        resolutionText,
+        durationText,
+        videoCodecText,
+        media.sizeBytes.takeIf { it > 0L }?.let(::formatBytes),
+    ).joinToString(" · ")
+    val hasProbedSpecs = resolutionText != null ||
+        durationText != null ||
+        videoCodecText != null ||
+        audioCodecText != null ||
+        bitrateText != null
+    val specRows = buildList {
+        if (!fileExists) {
+            add(stringResource(R.string.detail_file_status) to stringResource(R.string.detail_file_status_missing))
+        }
+        if (audioCodecText != null) {
+            add(stringResource(R.string.detail_audio_codec) to audioCodecText)
+        }
+        if (bitrateText != null) {
+            add(stringResource(R.string.detail_bitrate) to bitrateText)
+        }
+        if (media.fileName != media.displayName) {
+            add(stringResource(R.string.detail_file_name) to media.fileName)
+        }
+        if (summary.isEmpty()) {
+            add(stringResource(R.string.detail_size) to formatBytes(media.sizeBytes))
+            add(stringResource(R.string.detail_duration) to formatDuration(media.durationMs))
+        }
+    }
     Scaffold(
         modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -241,9 +274,6 @@ fun MediaDetailScreen(
                 onBack = onBack,
                 scrollBehavior = scrollBehavior,
                 actions = {
-                    IconButton(onClick = { viewModel.setShowFileInfo(true) }) {
-                        Icon(Icons.Outlined.Info, contentDescription = stringResource(R.string.detail_file_info))
-                    }
                     Box {
                         IconButton(
                             onClick = { menuEntry = state.fileEntry },
@@ -252,12 +282,19 @@ fun MediaDetailScreen(
                             Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.detail_more))
                         }
                         // 详情页取共享分组菜单的子集：不含“视频详情”（已在本页），
-                        // “文件信息”保留在顶栏，菜单内不再重复。
+                        // 文件信息收进更多菜单，避免顶栏堆叠技术性入口。
                         val entry = menuEntry
                         if (entry != null) {
                             val groups = rememberFileActionMenuGroups(
                                 entry,
-                                setOf(FileAction.Export, FileAction.Share, FileAction.Rename, FileAction.Move, FileAction.Delete),
+                                setOf(
+                                    FileAction.FileInfo,
+                                    FileAction.Export,
+                                    FileAction.Share,
+                                    FileAction.Rename,
+                                    FileAction.Move,
+                                    FileAction.Delete,
+                                ),
                             )
                             DropdownMenu(expanded = true, onDismissRequest = { menuEntry = null }) {
                                 FileActionMenuContent(groups) { action ->
@@ -265,10 +302,11 @@ fun MediaDetailScreen(
                                     when (action) {
                                         FileAction.Export -> onExportFile(entry.path, entry.name)
                                         FileAction.Share -> onShareFile(entry.path)
+                                        FileAction.FileInfo -> viewModel.setShowFileInfo(true)
                                         FileAction.Rename -> fileDialog = DetailFileDialog.Rename(entry)
                                         FileAction.Move -> fileDialog = DetailFileDialog.Move(entry)
                                         FileAction.Delete -> viewModel.delete(entry)
-                                        FileAction.Details, FileAction.FileInfo -> Unit
+                                        FileAction.Details -> Unit
                                     }
                                 }
                             }
@@ -324,17 +362,6 @@ fun MediaDetailScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 cornerRadius = Radius.card,
                             )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(0.45f)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
-                                        ),
-                                    ),
-                            )
                         }
                     }
                 }
@@ -368,23 +395,14 @@ fun MediaDetailScreen(
                                 )
                             }
                         }
-                        val resolutionText = if (media.width > 0 && media.height > 0) {
-                            stringResource(R.string.detail_resolution_dimensions, media.width, media.height)
-                        } else {
-                            null
+                        if (summary.isNotEmpty()) {
+                            Spacer(Modifier.height(Spacing.xs))
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        val summary = listOfNotNull(
-                            resolutionText,
-                            if (media.durationMs > 0L) formatDuration(media.durationMs) else null,
-                            media.videoCodec?.takeIf { it.isNotBlank() },
-                            formatBytes(media.sizeBytes),
-                        ).joinToString(" · ")
-                        Spacer(Modifier.height(Spacing.xs))
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                         if (media.hasProgress) {
                             Spacer(Modifier.height(Spacing.xs))
                             Text(
@@ -406,63 +424,11 @@ fun MediaDetailScreen(
                     }
                 }
 
-                item {
-                    Column {
-                        Spacer(Modifier.height(Spacing.lg))
-                        SectionHeader(title = stringResource(R.string.detail_group_file))
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = Spacing.screenHorizontal),
-                        ) {
-                            Column {
-                                InfoRow(stringResource(R.string.detail_file_name), media.fileName)
-                                InfoRow(stringResource(R.string.detail_size), formatBytes(media.sizeBytes))
-                                InfoRow(stringResource(R.string.detail_added_at), formatDateTime(media.addedAt))
-                                if (state.fileInfo?.exists == false) {
-                                    InfoRow(stringResource(R.string.detail_file_status), stringResource(R.string.detail_file_status_missing))
-                                }
-                            }
-                        }
-                    }
-                }
-                item {
-                    Column {
-                        Spacer(Modifier.height(Spacing.lg))
-                        SectionHeader(title = stringResource(R.string.detail_group_video))
-                        val resolution = media.width > 0 && media.height > 0
-                        val bitrate = formatBitrate(media.bitrate)
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = Spacing.screenHorizontal),
-                        ) {
-                            Column {
-                                if (media.durationMs > 0) InfoRow(stringResource(R.string.detail_duration), formatDuration(media.durationMs))
-                                if (resolution) InfoRow(stringResource(R.string.detail_resolution), stringResource(R.string.detail_resolution_dimensions, media.width, media.height))
-                                media.videoCodec?.let { InfoRow(stringResource(R.string.detail_video_codec), it) }
-                                if (bitrate != null) InfoRow(stringResource(R.string.detail_bitrate), bitrate)
-                                if (media.durationMs <= 0 && !resolution && media.videoCodec == null && bitrate == null) {
-                                    Text(
-                                        stringResource(R.string.detail_not_probed),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = Spacing.screenHorizontal, vertical = Spacing.sm),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                media.audioCodec?.let { codec ->
+                if (specRows.isNotEmpty() || !hasProbedSpecs) {
                     item {
                         Column {
                             Spacer(Modifier.height(Spacing.lg))
-                            SectionHeader(title = stringResource(R.string.detail_group_audio))
+                            SectionHeader(title = stringResource(R.string.detail_group_specs))
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -471,28 +437,40 @@ fun MediaDetailScreen(
                                     .padding(horizontal = Spacing.screenHorizontal),
                             ) {
                                 Column {
-                                    InfoRow(stringResource(R.string.detail_audio_codec), codec)
+                                    specRows.forEach { (label, value) ->
+                                        InfoRow(label, value)
+                                    }
+                                    if (!hasProbedSpecs) {
+                                        Text(
+                                            stringResource(R.string.detail_not_probed),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = Spacing.screenHorizontal, vertical = Spacing.sm),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                if (media.playCount > 0 || media.lastPlayedAt != null) {
-                    item {
-                        Column {
-                            Spacer(Modifier.height(Spacing.lg))
-                            SectionHeader(title = stringResource(R.string.detail_group_playback))
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = Spacing.screenHorizontal),
-                            ) {
-                                Column {
+                item {
+                    val hasPlayed = media.playCount > 0 || media.lastPlayedAt != null
+                    Column {
+                        Spacer(Modifier.height(Spacing.lg))
+                        SectionHeader(title = stringResource(R.string.detail_group_playback))
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Spacing.screenHorizontal),
+                        ) {
+                            Column {
+                                if (hasPlayed) {
                                     media.lastPlayedAt?.let { InfoRow(stringResource(R.string.detail_last_played), formatDateTime(it)) }
                                     InfoRow(stringResource(R.string.detail_play_count), "${media.playCount}")
                                 }
+                                InfoRow(stringResource(R.string.detail_added_at), formatDateTime(media.addedAt))
                             }
                         }
                     }
@@ -593,7 +571,7 @@ fun MediaDetailScreen(
                         if (media.subtitleTrackCount == 0) stringResource(R.string.detail_subtitle_tracks_unknown) else "${media.subtitleTrackCount}",
                     ),
                 )
-                add(InfoSheetRow(stringResource(R.string.detail_probe_source), formatDateTime(media.addedAt)))
+                add(InfoSheetRow(stringResource(R.string.detail_added_at), formatDateTime(media.addedAt)))
             },
             onDismiss = { viewModel.setShowFileInfo(false) },
         )

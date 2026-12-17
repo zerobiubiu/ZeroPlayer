@@ -18,6 +18,7 @@ import com.privateplayer.domain.model.OperationOutcome
 import com.privateplayer.domain.repository.FileTreeEntry
 import com.privateplayer.domain.repository.FileTreeEntryChangedException
 import com.privateplayer.domain.repository.FileTreeRepository
+import com.privateplayer.domain.repository.FolderPreviewSummary
 import com.privateplayer.domain.repository.MediaRepository
 import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
@@ -57,6 +58,43 @@ class MediaRepositoryImpl @Inject constructor(
     override fun observeStats(): Flow<LibraryStats> =
         combine(mediaDao.observeTotalCount(), mediaDao.observeTotalBytes()) { count, bytes ->
             LibraryStats(mediaCount = count, totalBytes = bytes)
+        }
+
+    override suspend fun listDirectFolderPreviews(parentDirectory: String): Map<String, FolderPreviewSummary> =
+        withContext(ioDispatcher) {
+            val cleanParent = parentDirectory.trim('/')
+            val prefix = if (cleanParent.isEmpty()) {
+                "${PrivateStorage.MEDIA_DIR}/"
+            } else {
+                "${PrivateStorage.MEDIA_DIR}/$cleanParent/"
+            }
+            val counts = mutableMapOf<String, Int>()
+            val totalBytes = mutableMapOf<String, Long>()
+            val covers = mutableMapOf<String, MutableList<String>>()
+            mediaDao.listSubtreePreviewRows(prefix, prefixEndOf(prefix)).forEach { row ->
+                val remainder = row.relativePath.removePrefix(prefix)
+                val slash = remainder.indexOf('/')
+                // 当前目录的直接子文件（不在任何子文件夹内）不参与子文件夹聚合。
+                if (slash <= 0) return@forEach
+                val childDir = remainder.substring(0, slash)
+                val childPath = if (cleanParent.isEmpty()) childDir else "$cleanParent/$childDir"
+                counts[childPath] = (counts[childPath] ?: 0) + 1
+                totalBytes[childPath] = (totalBytes[childPath] ?: 0L) + row.sizeBytes.coerceAtLeast(0L)
+                val thumbnailPath = row.thumbnailPath
+                if (!thumbnailPath.isNullOrBlank()) {
+                    val childCovers = covers.getOrPut(childPath) { mutableListOf() }
+                    if (childCovers.size < 2 && thumbnailPath !in childCovers) {
+                        childCovers += thumbnailPath
+                    }
+                }
+            }
+            counts.mapValues { (childPath, count) ->
+                FolderPreviewSummary(
+                    videoCount = count,
+                    totalVideoBytes = totalBytes[childPath] ?: 0L,
+                    coverThumbnailPaths = covers[childPath]?.toList().orEmpty(),
+                )
+            }
         }
 
     override suspend fun findById(id: Long): Media? = withContext(ioDispatcher) {
