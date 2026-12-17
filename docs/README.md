@@ -4,7 +4,7 @@
 
 ## 一、文档索引
 
-版本变更：[CHANGELOG.md](CHANGELOG.md)。当前版本：**1.7.1**（`versionCode = 10701`）。
+版本变更：[CHANGELOG.md](CHANGELOG.md)。当前版本：**1.9.0**（`versionCode = 10900`）。
 
 ### architecture/（现状文档，随系统演进更新）
 
@@ -84,6 +84,11 @@
 | [0050](changes/0050-ui-polish-and-webui-refinement.md) | 第 2 批设计系统收敛与全页 / Web UI 质感打磨：滚动顶栏、双栏选中态、详情卡片、回收站剩余天数与批量操作、播放器微交互与队列、Wi-Fi 与 Web UI 对比度与交互 |
 | [0051](changes/0051-pro-playback-and-efficiency.md) | 第 3 批 libmpv 专业播放能力与管理效率补强（1.7.0）：硬/软解切换与 Stats、捏合缩放/旋转/色彩、音频延迟与增益、章节、A-B 循环、双字幕、逐帧/截图、SAF 文件夹导入与 O(1) 续传校验 |
 | [0052](changes/0052-screenshot-and-wakelock-banner.md) | 1.7.1 截屏与隐藏最近任务预览分开；暂停或播完时不再把唤醒锁协程取消误报成无法保持后台播放 |
+| [0053](changes/0053-ux-polish-and-refinement.md) | 1.8.0 全链路减法、质感与手感打磨：首页封面/动线收口/去底栏、左下扇形倍速质感精修、横屏半透抽屉与非盲调悬浮面板、瞬时增量手势、起播加速与重组治理、外围页面精简 |
+| [0054](changes/0054-wifi-web-vite-mantine.md) | Wi-Fi 传输页改为 Vite + React + TypeScript + Mantine 构建，产物仍离线打进 APK |
+| [0055](changes/0055-wifi-web-bun-boundaries.md) | Wi-Fi 传输页改用 Bun workspace，按目录、传输、平台和页面拆开 |
+| [0056](changes/0056-wifi-web-single-src.md) | Wi-Fi 传输页收成一个 Bun 项目，规则仍在 `src` 下分目录 |
+| [0057](changes/0057-cinema-ux-and-folder-covers.md) | 1.9.0 影院沉浸体验与首页文件夹叠卡封面：字幕抽屉统一与更多 4 格磁贴、双击微光波纹/细光柱胶囊/放大平移、单 Canvas 丝线进度条/章节磁吸/关键帧预览、文件夹胶片叠卡封面、一键夜间护眼 |
 
 ### troubleshooting/（长期可复现的问题）
 
